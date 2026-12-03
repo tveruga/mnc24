@@ -1768,3 +1768,36 @@ browser.runtime.onMessage.addListener(m => {
 });
 
 
+
+
+// Автокарта: Photon без CORS напрямую из фоновой части Firefox. Адреса
+// передаются геокодеру только после явного разрешения в настройках карты.
+browser.runtime.onMessage.addListener(m => {
+  if(!m || !m.dhMapGeocode) return;
+  return (async()=>{
+    const permission=await browser.storage.local.get('dhAutoMapConsent');
+    if(permission.dhAutoMapConsent!==true) return {ok:false,error:'Не дано разрешение на поиск адресов'};
+    const req=m.dhMapGeocode,endpoint=String(req.endpoint||'');
+    if(!['api','structured'].includes(endpoint))return {ok:false,error:'Недопустимый тип поиска'};
+    const opts=req.params&&typeof req.params==='object'?req.params:{};
+    const allowed=['q','city','street','housenumber','countrycode','limit','lat','lon','zoom'];
+    const query=new URLSearchParams();
+    for(const k of allowed){
+      if(opts[k]!=null){
+        const value=String(opts[k]).slice(0,280);
+        if(k==='limit'&&(+value>10||+value<1))return {ok:false,error:'Недопустимое число результатов'};
+        query.set(k,value);
+      }
+    }
+    if(query.toString().length>650)return {ok:false,error:'Слишком длинный запрос'};
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12500);
+    try{
+      const response=await fetch('https://photon.komoot.io/'+endpoint+'?'+query.toString(),
+        {method:'GET',credentials:'omit',cache:'no-store',signal:controller.signal});
+      if(!response.ok)return {ok:false,error:'Photon HTTP '+response.status};
+      const data=await response.json();
+      return {ok:true,features:(Array.isArray(data.features)?data.features:[]).slice(0,10)};
+    }catch(e){return {ok:false,error:e?.name==='AbortError'?'Photon не ответил за 12 секунд':String(e?.message||e)};}
+    finally{clearTimeout(timer);}
+  })();
+});
