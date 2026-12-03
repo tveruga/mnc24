@@ -1,0 +1,63 @@
+name: Build test map XPI
+on:
+  push:
+    branches: [feature/dispatch-map-20261203]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validate JavaScript and map wiring
+        run: |
+          for f in *.js; do node --check "$f"; done
+          python3 - <<'PY'
+          import json, pathlib, re
+          root=pathlib.Path('.')
+          m=json.loads((root/'manifest.json').read_text())
+          assert m['version']=='15.17', 'Preview must not bump released version'
+          assert {'https://api.geoapify.com/*','https://maps.geoapify.com/*'} <= set(m['permissions'])
+          assert {'map.html','map.css','map.js'} <= set(m['web_accessible_resources'])
+          html=(root/'map.html').read_text()
+          js=(root/'map.js').read_text()
+          ids=set(re.findall(r'\bid="([^"]+)"',html))
+          needed=set(re.findall(r"\$\('([^']+)'\)",js))
+          assert needed <= ids, (needed-ids)
+          assert "dhDispatchMap" in (root/'tg.js').read_text()
+          assert "data-a=\"map\"" in (root/'content.js').read_text()
+          assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
+          assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
+          assert "dhMapConsent" in js and 'geoapify.com' in html
+          print('Map integration validated, element IDs:',len(ids))
+          PY
+      - name: Build unsigned test XPI
+        run: |
+          python3 - <<'PY'
+          import pathlib,json,zipfile
+          root=pathlib.Path('.')
+          out=root/'DIR-HELPER-15.17-map-TEST.xpi'
+          ignore_dirs={'.git','.github','.tools','site','dist','node_modules','__pycache__'}
+          ignore_files={'README.md','CLAUDE.md','updates.json','sign.log',out.name}
+          with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(root.rglob('*')):
+                  if not f.is_file() or any(p in ignore_dirs for p in f.parts) or f.name in ignore_files: continue
+                  if f.name=='manifest.json':
+                      m=json.loads(f.read_text(encoding='utf-8'))
+                      m['browser_specific_settings']['gecko']['update_url']='https://raw.githubusercontent.com/tveruga/mnc24/main/updates.json'
+                      z.writestr('manifest.json',json.dumps(m,ensure_ascii=False,indent=2)+'\n')
+                  else: z.write(f,f.as_posix())
+          with zipfile.ZipFile(out) as z:
+              assert {'map.html','map.css','map.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
+              assert b'dhDispatchMap' in z.read('tg.js')
+              assert b'geoapify.com' in z.read('map.js')
+              print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dir-helper-15.17-map-preview
+          path: DIR-HELPER-15.17-map-TEST.xpi
+          retention-days: 7
