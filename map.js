@@ -5,7 +5,7 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const HOST='https://tveruga.github.io';
-  const MAP_URL=HOST+'/mnc24/auto-map.html?v=3';
+  const MAP_URL=HOST+'/mnc24/auto-map.html?v=5';
   const frame=$('autoFrame');
   const state={
     orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
@@ -109,7 +109,12 @@
   function draw({fit=false,center='',focus=true}={}){
     if(!state.ready)return;
     const pts=state.orders.filter(r=>good(coords(r))).slice(0,250).map(r=>{
-      const c=coords(r);return {id:String(r.id),coords:[c.lat,c.lon],kind:r.kind};
+      const c=coords(r);return {
+        id:String(r.id),coords:[c.lat,c.lon],kind:r.kind,
+        // Only the assigned master's name goes to the map frame for a label.
+        // Never send the client's name, phone or job address to map viewer.
+        name:r.kind==='master'?n(r.master).replace(/[\u0000-\u001f\u007f]+/g,' ').slice(0,64):''
+      };
     });
     state.markerCount=pts.length;
     const selected=state.orders.find(r=>r.id===state.selected);
