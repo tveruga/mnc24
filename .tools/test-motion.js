@@ -1,0 +1,41 @@
+/* Windows-style window animation regression: shared genie and CRM tabs. */
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const genie=fs.readFileSync('genie.js','utf8');
+const dash=fs.readFileSync('dashboard.js','utf8');
+const css=fs.readFileSync('dashboard.css','utf8');
+const content=fs.readFileSync('content.js','utf8');
+const sidebar=fs.readFileSync('sidebar.js','utf8');
+const root={matchMedia:()=>({matches:false})};
+vm.runInNewContext(genie,root);
+const element={style:{},animate(frames,opts){return{frames,opts}}};
+const a=root.dhGenie(element,false,'120px 55px');
+assert.equal(element.style.transformOrigin,'120px 55px');
+assert.equal(a.opts.direction,'normal');
+assert(a.opts.duration>=300&&a.opts.duration<=550);
+assert(a.frames[0].transform.includes('scale(.86)'));
+assert(a.frames[0].opacity===0&&a.frames.at(-1).opacity===1);
+assert(!genie.includes('skewX')&&!genie.includes('clipPath'),
+  'restore/minimize must not distort iframe content');
+const b=root.dhGenie(element,true,'120px 55px');
+assert.equal(b.opts.direction,'reverse');
+assert(b.opts.duration<a.opts.duration);
+const reduced={matchMedia:()=>({matches:true})};
+vm.runInNewContext(genie,reduced);
+assert.equal(reduced.dhGenie(element).opts.duration,1,'honor reduced motion');
+assert(dash.includes('function dhDashAnchor(trigger)'),'tab motion anchored to clicked button');
+assert(dash.includes('dhDashMotion(false)'),'opening has restore motion');
+assert(dash.includes('dhDashMotion(true,'),'closing has minimize motion');
+assert(dash.includes('function dhDashTabMotion()'),'mode switching uses light transition');
+assert(dash.includes('toggle: (mode, trigger)'),'dashboard accepts a button origin');
+assert(content.includes("toggle('ad', e.currentTarget)"),'advertising button supplied');
+assert(content.includes("toggle('zp', e.currentTarget)"),'salary button supplied');
+assert(content.includes("toggle('rt', e.currentTarget)"),'rankings button supplied');
+assert(content.includes("toggle('an', e.currentTarget)"),'analytics button supplied');
+assert(content.includes('toggle(a,b)'),'CRM topbar supplies clicked button');
+assert(sidebar.includes("dirHelper:'toggle',mode:b.dataset.mode,anchor"),
+  'mini CRM relays button origin');
+assert(!css.includes('translateX(-104%)'),'left side slide removed');
+assert(!css.includes('translateX(104%)'),'right side slide removed');
+console.log('PASS Windows-style open/close, button anchors and reduced motion');
