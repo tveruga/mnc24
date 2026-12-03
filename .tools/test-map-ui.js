@@ -19,12 +19,18 @@ assert(sidebar.includes("dhMapOverlay:'toggle'"), 'mini-CRM must relay anchor to
 assert(outer.includes("frameRect.left+"),'iframe anchor translated to tab position');
 assert(launcher.includes("{ file: 'map-overlay.js' }"), 'map overlay available in external site');
 assert(host.includes("id:'dh-master-labels'"), 'native master label layer exists');
+assert(host.includes("p.id===selected&&p.kind==='new'"), 'only selected new job can draw distance lines');
+assert(host.includes("else if(selected)send('clear')"), 'blank map click clears proximity lines');
+assert(clientMap.includes("nearest:selected?.kind==='new'?"), 'selected master must never show lines');
+assert(clientMap.includes("function clearSelection()"), 'deselect action exists');
+assert(clientMap.includes("row.id===state.selected?clearSelection():select(row.id)"), 'second click hides lines');
+assert(clientMap.includes("if(msg.type==='clear')clearSelection()"), 'clear message handled');
 assert(host.includes("'text-anchor':'bottom'"), 'master label is above pin');
 assert(host.includes("'text-field':['get','label']"), 'label reads name field');
 assert(host.includes("'text-allow-overlap':true"), 'do not hide master labels');
 assert(host.includes("map.getSource('dh-points').setData"), 'native georeferenced labels');
 assert(clientMap.includes("name:r.kind==='master'?"), 'only assigned master name forwarded');
-assert(html.includes('auto-map.js?v=7'), 'host cache is busted');
+assert(html.includes('auto-map.js?v=8'), 'host cache is busted');
 
 const reduced={matchMedia:()=>({matches:false})};
 vm.runInNewContext(genie,reduced);
