@@ -125,7 +125,18 @@
     link(links,'https://yandex.ru/maps/?text='+encodeURIComponent(addressQuery(r)),'Открыть адрес в Яндекс Картах');
     area.append(links);
     const pos=coords(r);
-    if(!pos)area.append(make('div','warning','Точка ещё не найдена. Если адрес есть, нажми «Обновить заявки» — поиск повторится для новых адресов.'));
+    if(!pos){
+      area.append(make('div','warning','Координаты не найдены. Проверь адрес заявки — сервис может не знать этот дом.'));
+      const retry=make('button','','↻ Повторить поиск адреса');retry.type='button';
+      retry.style.margin='7px 0';
+      retry.onclick=async()=>{
+        delete state.cache[keyOf(r)];
+        await browser.storage.local.set({dhAutoMapCacheV2:state.cache});
+        if(state.geoBusy)note('Поиск уже выполняется, повтори после завершения.');
+        else geocodeMissing().catch(e=>note('Ошибка геокодирования: '+e.message));
+      };
+      area.append(retry);
+    }
     else if(pos.approximate)area.append(make('div','warning','Положение приблизительное: сервис нашёл улицу или объект, но не подтвердил точный дом.'));
     else area.append(make('p','','Координаты найдены автоматически.'));
     if(r.kind==='new'&&pos){
@@ -159,65 +170,87 @@
     }catch(e){note('Ошибка загрузки заявок: '+e.message+'. Проверь авторизацию в CRM.');}
     finally{state.busy=false;b.disabled=false;b.textContent='↻ Обновить заявки';}
   }
+  // Photon can return transliterated city names. Prefer geographic area and
+  // correct street/house instead of rejecting a valid Russian-language address.
+  function scoreResult(feature,row,street,house){
+    const p=feature?.properties||{},c=feature?.geometry?.coordinates;
+    if(!Array.isArray(c)||!Number.isFinite(c[0])||!Number.isFinite(c[1]))return null;
+    if(p.countrycode && norm(p.countrycode)!=='ru')return null;
+    const zone=zoneFor(row.city||state.city),[lon,lat]=c;
+    if(zone && (lon<zone.bbox[0]||lon>zone.bbox[2]||lat<zone.bbox[1]||lat>zone.bbox[3]))return null;
+    const compareStreet=norm(p.street||p.name||'');
+    const words=norm(street).replace(/[^\p{L}\d\s-]/gu,' ').split(/\s+/)
+      .filter(w=>w.length>=3&&!/^(улица|проспект|переулок|бульвар|проезд|шоссе|тупик|набережная|дорога|микрорайон|ул|пр|пер|лет)$/i.test(w));
+    const streetMatches=words.some(w=>compareStreet.includes(w)||toLatin(compareStreet).includes(toLatin(w)));
+    const foundHouse=norm(p.housenumber||''),correctHouse=!!house&&!!foundHouse&&norm(house)===foundHouse;
+    if(house&&foundHouse&&!correctHouse)return null;
+    if(!streetMatches&&!correctHouse)return null;
+    const city=norm(row.city||state.city),responseCity=norm(p.city||p.locality||p.county||'');
+    if(!zone&&city&&responseCity&&!responseCity.includes(city)&&!toLatin(responseCity).includes(toLatin(city)))return null;
+    let score=(zone?4:0)+(streetMatches?6:0)+(correctHouse?8:0)+(p.housenumber?3:0)+(p.street?1:0);
+    if(city&&(responseCity.includes(city)||toLatin(responseCity).includes(toLatin(city))))score+=3;
+    return {score,lat,lon,approximate:!correctHouse};
+  }
+  async function photonRequest(endpoint,params,controller){
+    const response=await fetch('https://photon.komoot.io/'+endpoint+'?'+new URLSearchParams(params),{
+      method:'GET',mode:'cors',cache:'no-store',signal:controller.signal
+    });
+    if(!response.ok)throw Error('Photon HTTP '+response.status);
+    const data=await response.json();
+    return Array.isArray(data.features)?data.features:[];
+  }
   async function geocodeOne(r){
-    const q=addressQuery(r);
-    const params=new URLSearchParams({q,limit:'5',lang:'ru'});
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),10000);
+    const city=n(r.city||state.city),zone=zoneFor(city),
+      parsed=streetAndHouse(r.address),controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),14500);
     try{
-      const response=await fetch('https://photon.komoot.io/api/?'+params.toString(),{
-        method:'GET',mode:'cors',cache:'no-store',signal:controller.signal
-      });
-      if(!response.ok)throw Error('Сервис поиска адресов ответил '+response.status);
-      const data=await response.json();
-      const city=norm(r.city||state.city);
-      const options=(Array.isArray(data.features)?data.features:[]).filter(f=>{
-        const c=f?.geometry?.coordinates,p=f?.properties;
-        if(!Array.isArray(c)||!Number.isFinite(c[0])||!Number.isFinite(c[1])||!p)return false;
-        const country=norm(p.countrycode||'');
-        return !country||country==='ru';
-      });
-      const scored=options.map(f=>{
-        const p=f.properties;
-        const resultCity=norm(p.city||p.locality||p.county||'');
-        const street=norm(p.street||p.name||'');
-        const whole=norm([p.name,p.street,p.city,p.county,p.district,p.housenumber].filter(Boolean).join(' '));
-        let score=0;
-        if(city && resultCity===city)score+=5;
-        else if(city&&resultCity.includes(city))score+=3;
-        else if(city&&!whole.includes(city))score-=8;
-        if(p.housenumber)score+=4;
-        if(p.street)score+=2;
-        if(p.osm_key==='highway')score+=1;
-        if(!p.street&&!p.housenumber)score-=4;
-        if(street && norm(r.address).includes(street))score+=2;
-        return {f,score};
-      }).sort((a,b)=>b.score-a.score);
-      const best=scored[0];
-      // Never pin ambiguous city centres as if they were a street address.
-      if(!best||best.score<1)return {miss:true};
-      const f=best.f,p=f.properties;
-      return {lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],
-        approximate:!p.housenumber,at:Date.now()};
+      const focus=zone?{lat:String(zone.center[0]),lon:String(zone.center[1]),zoom:'12'}:{};
+      const requests=[];
+      if(city&&parsed.street&&parsed.house){
+        requests.push({endpoint:'structured',params:{
+          city,street:parsed.street,housenumber:parsed.house,countrycode:'RU',limit:'5',...focus
+        }});
+      }
+      requests.push({endpoint:'api',params:{
+        q:[parsed.street,parsed.house,city,'Россия'].filter(Boolean).join(' '),
+        countrycode:'RU',limit:'7',...focus
+      }});
+      for(let i=0;i<requests.length;i++){
+        const req=requests[i];
+        let features=[];
+        try{features=await photonRequest(req.endpoint,req.params,controller);}
+        catch(e){
+          if(e.name==='AbortError')throw e;
+          if(i===0&&requests.length>1&&/HTTP 400|HTTP 404|HTTP 405/.test(e.message))continue;
+          throw e;
+        }
+        const best=features.map(f=>scoreResult(f,r,parsed.street,parsed.house))
+          .filter(Boolean).sort((a,b)=>b.score-a.score)[0];
+        if(best&&best.score>=6)return {lat:best.lat,lon:best.lon,approximate:best.approximate,at:Date.now()};
+        if(i+1<requests.length)await new Promise(ok=>setTimeout(ok,1600));
+      }
+      return {miss:true,at:Date.now()};
     }finally{clearTimeout(timer);}
   }
   let geocodePromise=null;
   async function geocodeMissing(){
     if(!state.consent||geocodePromise)return geocodePromise;
     geocodePromise=(async()=>{
-      state.geoBusy=true;state.geocodeError='';render();
+      state.geoBusy=true;state.geocodeError='';state.progress='';render();
       // Fair-use public Photon: max eight new distinct addresses per refresh, no more
       // than one request every two seconds, with a persistent local address cache.
       const jobs=new Map();
       for(const r of state.orders)if(n(r.address)&&!jobs.has(keyOf(r)))jobs.set(keyOf(r),r);
-      let count=0,failed=0;
+      let count=0,failed=0,misses=0;const pending=[...jobs].filter(([k])=>!good(state.cache[k])&&!good(state.manual[k])).length;
       for(const [k,r] of jobs){
         const old=state.cache[k];
-        if(good(state.manual[k])||(old&&Date.now()-old.at < (old.miss?24*3600e3:90*864e5)))continue;
-        if(count>=8)break;
+        if(good(state.manual[k])||(old&&Date.now()-old.at < (old.miss?3*3600e3:90*864e5)))continue;
+        if(count>=10)break;
+        state.progress='адрес '+(count+1)+'/'+Math.min(10,pending);render();
         try{
           const found=await geocodeOne(r);
           state.cache[k]={...found,at:Date.now()};
+          if(found.miss)misses++;
           count++;
         }catch(e){
           failed++;state.geocodeError=e.name==='AbortError'?'Сервис координат не ответил вовремя.':e.message;
@@ -225,15 +258,17 @@
         }
         // Persist after each request to avoid losing work if user closes panel.
         state.cache=Object.fromEntries(Object.entries(state.cache).filter(([,v])=>v&&Number.isFinite(v.at)&&Date.now()-v.at<90*864e5).sort((a,b)=>b[1].at-a[1].at).slice(0,650));
-        await browser.storage.local.set({dhAutoMapCache:state.cache});
-        render();draw({fit:!state.selected});
+        await browser.storage.local.set({dhAutoMapCacheV2:state.cache});
+        render();draw();
         if(state.selected)select(state.selected);
-        if(count<8)await new Promise(resolve=>setTimeout(resolve,2000));
+        if(count<10)await new Promise(resolve=>setTimeout(resolve,1800));
       }
       if(failed)note('Поиск координат временно недоступен: '+state.geocodeError);
-      else if(count===8 && jobs.size>8)note('Часть адресов ещё определяется: сервис ограничен по нагрузке. Следующая партия — при обновлении через 3 минуты.');
+      else if(count===10 && jobs.size>10)note('Найденные точки уже на карте. Остальные адреса проверю при следующем обновлении.');
+      else if(misses&&state.orders.every(r=>!good(coords(r))))
+        note('Координаты пока не найдены ни для одной заявки. Проверь город филиала и корректность адресов; поиск можно повторить вручную.');
       else if(!state.partial)note('');
-      state.geoBusy=false;render();draw({fit:!state.selected});
+      state.geoBusy=false;state.progress='';render();draw();
     })().finally(()=>{state.geoBusy=false;geocodePromise=null;render();});
     return geocodePromise;
   }
