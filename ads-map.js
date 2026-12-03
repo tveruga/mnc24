@@ -8,7 +8,7 @@ const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads2
 const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
-  generation:0,selected:'',heat:true,cacheDirty:false,scanned:0};
+  generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
 const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
@@ -109,7 +109,7 @@ function render(){
     g.count++;g.orders.push(row);streetGroup.set(key,g);
   }
   const done=orders.filter(r=>good(geocoded(r))).length;
-  $('total').textContent=orders.length.toLocaleString('ru-RU');
+  $('total').textContent=(state.complete?'':'≥ ')+orders.length.toLocaleString('ru-RU');
   $('located').textContent=done.toLocaleString('ru-RU')+' / '+orders.length.toLocaleString('ru-RU');
   $('streets').textContent=streetGroup.size.toLocaleString('ru-RU');
   $('month').textContent=labelMonth(state.offset);
@@ -190,10 +190,12 @@ async function geocodeMore(){
 }
 async function load(offset=state.offset){
   state.offset=offset;state.generation++;const generation=state.generation;
+  const moment=new Date(),date=new Date(moment.getFullYear(),moment.getMonth()+offset,1);
+  state.period=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  state.orders=[];state.selected='';render();drawn({fit:false});
+  state.orders=[];state.selected='';state.complete=false;render();drawn({fit:false});
   status('Собираю СВОИ заявки за '+labelMonth(offset)+' из CRM. Проверяю страницы…');
   try{
     const data=await browser.runtime.sendMessage({dhAdsMap:'orders',offset});
@@ -202,15 +204,35 @@ async function load(offset=state.offset){
     state.orders=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id)));
     state.city=n(data.city);state.period=data.period;state.partial=!!data.partial;
     state.unknown=data.unknown||0;state.scanned=data.scanned||0;
+    state.complete=data.complete===true;state.partial=!!data.partial;
+    state.matched=data.matched||0;state.partners=data.partners||0;
+    state.undated=data.undated||0;state.pages=data.pages||0;state.totalInCRM=data.total||0;
     render();
     const found=state.orders.filter(r=>good(geocoded(r))).length;
     drawn({fit:found>0});
-    status('Своих заявок: '+state.orders.length+' · найдено адресов: '+found+
-      ' · проверено страниц: '+data.pages+(state.partial?' · ВНИМАНИЕ: данные неполные':''));
+    status((data.complete?'Своих заявок: ':'НЕПОЛНАЯ ВЫГРУЗКА · найдено своих: ')+state.orders.length+
+      ' · меток: '+found+' · проверено '+data.pages+' страниц ('+data.scanned+' заявок)'+
+      (data.total?' из '+data.total:'')+
+      ' · по дате '+data.matched+
+      ' · партнёрских '+data.partners+
+      ' · неопределённых '+data.unknown+
+      ' · без даты '+data.undated+
+      (data.partial?' · НЕЛЬЗЯ СРАВНИВАТЬ С ИТОГОМ CRM':''),
+      data.partial);
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
   }catch(e){if(generation===state.generation)status('Ошибка CRM: '+(e.message||e),true);}
   finally{if(generation===state.generation){b.disabled=false;state.loading=false;}}
 }
+// Show the *scan*, not an accidental early '8 leads' as the month total.
+browser.runtime.onMessage.addListener(message=>{
+  const p=message?.dhAdsMapProgress;
+  if(!p||p.period!==state.period||!state.loading)return;
+  status('Сканирую CRM: '+p.pages+' стр. · проверено '+p.scanned+' заявок'+
+    (p.total?' из '+p.total:'')+
+    ' · своих найдено '+p.own+
+    ' · по нужному месяцу '+p.matched+
+    ' · ещё не итог');
+});
 window.addEventListener('message',e=>{
   if(e.origin!==HOST || e.source!==frame.contentWindow || !e.data?.dhAutoMap)return;
   const m=e.data;
