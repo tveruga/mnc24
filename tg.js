@@ -1864,13 +1864,13 @@ async function dhAdsMapOrders(offset) {
     if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
     if(!(first.dates.createdLocal||first.dates.created))throw Error('CRM не показывает дату заявки');
     if(!first.heads.some(h=>/^адрес/i.test(h)))throw Error('CRM не показывает адрес заявки');
-    dateField=first.dates.createdLocal?'Создано (лок), резерв: Время заявки':'Время заявки';
+    dateField=first.dates.created?'Время заявки (резерв: Создано лок)':'Создано (лок)';
     // Native date sorting, only when we can read the field from the CRM itself.
     if(first.dateSort){
       try{
         const sorted=await dhFetchCountPage(1,first.dateSort);
         if(sorted.rows.length && sorted.dates.partner &&
-            sorted.rows.some(r=>dhAdsDateParts(r.createdLocal)||dhAdsDateParts(r.created))){
+            sorted.rows.some(r=>dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))){
           first=sorted;querySort=sorted.dateSort||first.dateSort;
           sortingDesc=true;
         }
@@ -1899,11 +1899,14 @@ async function dhAdsMapOrders(offset) {
         // Previously all such rows disappeared from the chosen month.
         const local=dhAdsDateParts(row.createdLocal);
         const crm=dhAdsDateParts(row.created);
-        const d=local||crm;
-        const raw=local?row.createdLocal:row.created;
+        // «Время заявки» is the customer-contact date; it is the right
+        // attribution date for advertising. Fall back to the local create date.
+        const d=crm||local;
+        const raw=crm?row.created:row.createdLocal;
         if(!d){undated++;continue;}
-        if(local){fromLocal++;if(crm&&crm.ym!==local.ym)sourceMismatch++;}
+        if(crm){fromLocal+=0;if(local&&crm.ym!==local.ym)sourceMismatch++;}
         else {dateFallback++;}
+        if(local)fromLocal++;
         scannedWithDate++;
         dated++;
         if(d.epoch>lastEpoch+60000)sortingConsistent=false;
@@ -1930,9 +1933,9 @@ async function dhAdsMapOrders(offset) {
       else olderStreak=0;
       // Only safe when server explicitly sorted by *the same* date column
       // and the chronological order was verified across observed records.
-      if(olderStreak>=5 && sortObserved>lastPageSize*2){
-        finished=true;finishReason='dated-sort';
-      }
+      // Do not stop merely because several consecutive pages contain older
+      // dates: a CRM sort may use a different underlying timestamp. Only the
+      // actual end of pagination or the declared total can prove completion.
       // A repeated page is NOT success; warn instead of inventing 0 results.
       if(duplicates>=3 && !finished){
         partial=true;finished=true;finishReason='repeated-pages';
@@ -1940,9 +1943,7 @@ async function dhAdsMapOrders(offset) {
       if(metaTotal && seen.size>=metaTotal){
         finished=true;finishReason='total';
       }
-      if(page.rows.length<lastPageSize && !finished && !metaTotal){
-        finished=true;finishReason='last-short';
-      }
+      // A short page alone does not establish that the CRM ran out of records.
     };
     process(first,1);publish();
     for(let start=2;start<=maxPages&&!finished;start+=groupSize){
@@ -1971,7 +1972,7 @@ async function dhAdsMapOrders(offset) {
     if(!finished && !partial){partial=true;finishReason='page-limit';}
     const branch=await dhMapBranchCity();
     for(const order of orders)if(!order.city)order.city=branch.city||'';
-    const complete=!partial&&(finishReason==='empty'||finishReason==='last-short'||finishReason==='total'||finishReason==='dated-sort');
+    const complete=!partial&&(finishReason==='empty'||finishReason==='total');
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
       own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
       dateFallback,fromLocal,noAddress,sourceMismatch,scannedWithDate,
