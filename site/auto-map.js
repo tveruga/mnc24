@@ -1,80 +1,136 @@
-/* MapLibre + OpenFreeMap: public, keyless map visualisation.
-   Only coordinates / anonymous order IDs are received via postMessage.
-   CRM addresses, clients and phone numbers never enter this web page. */
+/* DIR HELPER auto-map — MapLibre native GeoJSON layers.
+   Public page receives only coordinates, anonymous numeric order IDs and kind;
+   customer names, phone numbers and CRM addresses never enter this page. */
 (() => {
   'use strict';
   const ORIGIN_RE=/^moz-extension:\/\/[a-z0-9-]+$/i;
-  let parentOrigin='',map=null,markers=[],orders=[],ready=false;
-  // Initial working area: Krasnoyarsk with nearby suburbs; CRM can override via 'view'.
-  const DEFAULT_VIEW={center:[92.89,56.025],zoom:10.7};
+  const DEFAULT_VIEW={center:[92.872,56.012],zoom:10.65};
+  const EMPTY={type:'FeatureCollection',features:[]};
   const status=document.getElementById('status');
+  let parentOrigin='',map=null,ready=false,orders=[],selected='',currentNearest=[];
   const setStatus=t=>{status.textContent=t||'';status.classList.toggle('hidden',!t);};
-  const send=(type,data={})=>{if(parentOrigin)parent.postMessage({dhAutoMap:true,type,...data},parentOrigin);};
-  const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
-  const boundsFit=()=>{
+  const send=(type,props={})=>{if(parentOrigin)parent.postMessage({dhAutoMap:true,type,...props},parentOrigin);};
+  const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
+    Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
+  const collection=features=>({type:'FeatureCollection',features});
+  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind},
+    geometry:{type:'Point',coordinates:[p.coords[1],p.coords[0]]}});
+  function fit(){
     if(!map||!orders.length)return;
-    if(orders.length===1){map.easeTo({center:[orders[0].coords[1],orders[0].coords[0]],zoom:14,duration:400});return;}
-    const b=new maplibregl.LngLatBounds();
-    for(const p of orders)b.extend([p.coords[1],p.coords[0]]);
-    map.fitBounds(b,{padding:{left:55,right:55,top:65,bottom:55},maxZoom:14,duration:400});
-  };
-  function updateLines(selected,nearest){
-    if(!map||!map.isStyleLoaded())return;
-    if(!map.getSource('dh-nearest')){
-      map.addSource('dh-nearest',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
-      map.addLayer({id:'dh-nearest-lines',type:'line',source:'dh-nearest',layout:{'line-join':'round','line-cap':'round'},paint:{'line-color':'#bd6b14','line-width':3,'line-opacity':.78,'line-dasharray':[2,1.5]}});
+    if(orders.length===1){
+      map.easeTo({center:[orders[0].coords[1],orders[0].coords[0]],zoom:14,duration:280});
+      return;
     }
+    const bounds=new maplibregl.LngLatBounds();
+    for(const p of orders)bounds.extend([p.coords[1],p.coords[0]]);
+    map.fitBounds(bounds,{padding:{left:55,right:55,top:65,bottom:55},maxZoom:14,duration:280});
+  }
+  function updateLines(){
+    if(!ready)return;
     const start=orders.find(p=>p.id===selected);
-    const features=start?(nearest||[]).slice(0,3).map((id,i)=>{
-      const dest=orders.find(p=>p.id===String(id));if(!dest)return null;
-      return {type:'Feature',properties:{priority:i},geometry:{type:'LineString',coordinates:[[start.coords[1],start.coords[0]],[dest.coords[1],dest.coords[0]]]}};
+    const features=start?currentNearest.slice(0,3).map((id,i)=>{
+      const dest=orders.find(p=>p.id===id);
+      return dest?{type:'Feature',properties:{priority:i},
+        geometry:{type:'LineString',coordinates:[
+          [start.coords[1],start.coords[0]],[dest.coords[1],dest.coords[0]]
+        ]}}:null;
     }).filter(Boolean):[];
-    map.getSource('dh-nearest').setData({type:'FeatureCollection',features});
+    map.getSource('dh-lines').setData(collection(features));
+  }
+  function setSelected(value){
+    selected=String(value||'');
+    map.setFilter('dh-selection',['==',['get','id'],selected]);
+    updateLines();
   }
   function draw(data){
     if(!ready)return;
-    for(const m of markers)m.remove();
-    markers=[];
-    orders=(Array.isArray(data.points)?data.points:[]).filter(valid).slice(0,250).map(x=>({id:String(x.id),kind:x.kind==='master'?'master':'new',coords:x.coords}));
-    const selected=String(data.selected||'');
-    for(const p of orders){
-      const btn=document.createElement('button');
-      btn.type='button';btn.className='pin '+p.kind+(p.id===selected?' selected':'');
-      btn.textContent=p.kind==='new'?'!':'🔧';
-      btn.title=(p.kind==='new'?'Ожидает':'На заказе')+' · №'+p.id;
-      btn.addEventListener('click',()=>send('click',{id:p.id,kind:p.kind}));
-      markers.push(new maplibregl.Marker({element:btn,anchor:'center'}).setLngLat([p.coords[1],p.coords[0]]).addTo(map));
+    const next=new Map();
+    for(const raw of Array.isArray(data.points)?data.points:[]){
+      if(!valid(raw))continue;
+      const p={id:String(raw.id),kind:raw.kind==='master'?'master':'new',
+        coords:[raw.coords[0],raw.coords[1]]};
+      next.set(p.id,p);
+      if(next.size>=250)break;
     }
-    updateLines(selected,data.nearest);
-    if(data.fit)boundsFit();
+    orders=[...next.values()];
+    // GeoJSON circles are placed by MapLibre's own renderer and stay fixed
+    // to geocoordinates during pan/zoom. Do not remove/recreate DOM markers.
+    map.getSource('dh-points').setData(collection(orders.map(nativePoint)));
+    currentNearest=(Array.isArray(data.nearest)?data.nearest:[]).map(String);
+    setSelected(data.selected);
+    if(data.fit)fit();
+    // Never auto-pan for routine geocode refreshes; only on an explicit
+    // user selection. This prevents the "jumping map" symptom.
     else if(data.center){
       const p=orders.find(x=>x.id===String(data.center));
-      if(p)map.easeTo({center:[p.coords[1],p.coords[0]],zoom:Math.max(map.getZoom(),13),duration:250});
-    }else if(selected && data.focus!==false){
-      const p=orders.find(x=>x.id===selected);
-      if(p)map.easeTo({center:[p.coords[1],p.coords[0]],zoom:Math.max(map.getZoom(),13),duration:250});
+      if(p)map.easeTo({center:[p.coords[1],p.coords[0]],
+        zoom:Math.max(map.getZoom(),13),duration:220});
+    }
+  }
+  function addLayers(){
+    map.addSource('dh-points',{type:'geojson',data:EMPTY});
+    map.addSource('dh-lines',{type:'geojson',data:EMPTY});
+    map.addLayer({id:'dh-lines-layer',type:'line',source:'dh-lines',
+      layout:{'line-join':'round','line-cap':'round'},
+      paint:{'line-color':'#bd6b14','line-width':3,'line-opacity':.8,'line-dasharray':[2,1.5]}});
+    // Native circle layers do not depend on CSS position or DOM transforms.
+    map.addLayer({id:'dh-selection',type:'circle',source:'dh-points',
+      filter:['==',['get','id'],''],
+      paint:{'circle-radius':16,'circle-color':'#facc15','circle-opacity':.92,
+        'circle-stroke-color':'#fff','circle-stroke-width':1}});
+    map.addLayer({id:'dh-new',type:'circle',source:'dh-points',
+      filter:['==',['get','kind'],'new'],
+      paint:{'circle-radius':10,'circle-color':'#d97706',
+        'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+    map.addLayer({id:'dh-master',type:'circle',source:'dh-points',
+      filter:['==',['get','kind'],'master'],
+      paint:{'circle-radius':10,'circle-color':'#2563eb',
+        'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+    map.addLayer({id:'dh-centers',type:'circle',source:'dh-points',
+      paint:{'circle-radius':2.5,'circle-color':'#ffffff'}});
+    const pick=e=>{
+      const obj=e.features&&e.features[0];
+      if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
+        send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
+    };
+    for(const layer of ['dh-new','dh-master']){
+      map.on('click',layer,pick);
+      map.on('mouseenter',layer,()=>{map.getCanvas().style.cursor='pointer';});
+      map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor='';});
     }
   }
   try{
     if(!window.maplibregl)throw Error('Не удалось загрузить библиотеку карты');
-    map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:DEFAULT_VIEW.center,zoom:DEFAULT_VIEW.zoom,attributionControl:false});
+    map=new maplibregl.Map({
+      container:'map',style:'https://tiles.openfreemap.org/styles/liberty',
+      center:DEFAULT_VIEW.center,zoom:DEFAULT_VIEW.zoom,attributionControl:false
+    });
     map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
-    map.on('load',()=>{ready=true;setStatus('');send('ready');});
-    map.on('error',e=>{if(!ready){setStatus('Сервис карты недоступен. Проверь интернет.');send('error',{message:'Ошибка загрузки OpenFreeMap'});}});
+    map.on('load',()=>{
+      addLayers();ready=true;setStatus('');send('ready');
+    });
+    map.on('error',()=>{
+      if(!ready){setStatus('Сервис карты недоступен. Проверь интернет.');
+        send('error',{message:'Ошибка загрузки OpenFreeMap'});}
+    });
   }catch(e){setStatus('Ошибка запуска карты: '+(e.message||e));}
   window.addEventListener('message',e=>{
-    if(e.source!==window.parent||!ORIGIN_RE.test(e.origin)||!e.data||e.data.dhAutoMap!==true)return;
+    if(e.source!==window.parent||!ORIGIN_RE.test(e.origin)||
+       !e.data||e.data.dhAutoMap!==true)return;
     parentOrigin=e.origin;
-    if(e.data.type==='ping'){send(ready?'ready':'loading');return;}
+    const m=e.data;
+    if(m.type==='ping'){send(ready?'ready':'loading');return;}
     if(!ready)return;
-    if(e.data.type==='view'){
-      const c=e.data.center,z=Number(e.data.zoom);
-      if(Array.isArray(c)&&c.length===2&&Number.isFinite(c[0])&&Number.isFinite(c[1])&&Math.abs(c[0])<=85&&Math.abs(c[1])<=180)
-        map.jumpTo({center:[c[1],c[0]],zoom:Number.isFinite(z)?Math.max(5,Math.min(16,z)):10.7});
+    if(m.type==='view'){
+      const c=m.center,z=Number(m.zoom);
+      if(Array.isArray(c)&&c.length===2&&Number.isFinite(c[0])&&Number.isFinite(c[1])&&
+         Math.abs(c[0])<=85&&Math.abs(c[1])<=180)
+        map.jumpTo({center:[c[1],c[0]],
+          zoom:Number.isFinite(z)?Math.max(5,Math.min(16,z)):DEFAULT_VIEW.zoom});
       return;
     }
-    if(e.data.type==='draw'){draw(e.data);return;}
-    if(e.data.type==='fit')boundsFit();
+    if(m.type==='draw'){draw(m);return;}
+    if(m.type==='fit')fit();
   });
   parent.postMessage({dhAutoMap:true,type:'hello'},'*');
 })();
