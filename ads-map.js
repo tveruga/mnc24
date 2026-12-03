@@ -66,7 +66,13 @@ async function geocodeOne(row){
     countrycode:'RU',limit:'10',...focus}});
   let bestStreet=null;
   for(let i=0;i<requests.length;i++){
-    const req=requests[i],features=await requestPhoton(req.endpoint,req.params);
+    const req=requests[i];
+    let features;
+    try{features=await requestPhoton(req.endpoint,req.params);}
+    catch(e){
+      if(i===0&&requests.length>1&&/HTTP 400|HTTP 404|HTTP 405/i.test(String(e.message)))continue;
+      throw e;
+    }
     const results=features.map(f=>evaluate(f,row,parsed.street,parsed.house)).filter(Boolean);
     const exact=results.find(x=>!x.approximate);
     if(exact)return {...exact,at:Date.now()};
@@ -83,7 +89,7 @@ const send=(type,props={})=>{
 function drawn({fit=false,center=''}={}){
   if(!state.ready)return;
   // No master names or customer addresses leave the add-on in this view.
-  const points=state.orders.filter(r=>good(geocoded(r))).slice(0,2000).map(r=>{
+  const points=state.orders.filter(r=>good(geocoded(r))).slice(0,1500).map(r=>{
     const p=geocoded(r);return{id:r.id,coords:[p.lat,p.lon],kind:'new',approximate:p.approximate===true};
   });
   send('draw',{mode:'ads',heat:state.heat,points,selected:'',nearest:[],fit,center});
@@ -176,7 +182,11 @@ async function geocodeMore(){
       if(!count)status('Заявок на карте: '+found+'. Все доступные адреса уже проверены.');
       else status('Заявок на карте: '+found+'. Добавлено/проверено адресов: '+count+(misses?' · не определено: '+misses:'')+'.');
     }
-  }finally{state.geoBusy=false;}
+  }finally{
+    state.geoBusy=false;
+    if(generation!==state.generation && state.consent && state.ready)
+      Promise.resolve().then(()=>geocodeMore()).catch(e=>status(e.message,true));
+  }
 }
 async function load(offset=state.offset){
   state.offset=offset;state.generation++;const generation=state.generation;
@@ -220,6 +230,10 @@ $('prev').onclick=()=>{if(state.offset!==-1)load(-1);};
 $('refresh').onclick=()=>{
   if(state.loading)return;
   load(state.offset);
+};
+$('locate').onclick=()=>{
+  if(state.loading||state.geoBusy){status('Поиск уже выполняется — дождись завершения текущей партии.');return;}
+  geocodeMore().catch(e=>status(e.message,true));
 };
 $('heat').onchange=()=>{
   state.heat=$('heat').checked;
