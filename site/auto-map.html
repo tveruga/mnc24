@@ -8,15 +8,12 @@
 body{font-family:system-ui,sans-serif;background:#e4ece9;overflow:hidden}
 #status{position:absolute;inset:0;display:grid;place-items:center;z-index:5;pointer-events:none;background:#eef3f6;color:#415a49;text-align:center;padding:24px;font-size:13px;font-weight:600}
 #status.hidden{display:none}
-.pin{appearance:none;display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 9px #102f2944;cursor:pointer;color:#fff;font-size:14px;font-weight:800;position:relative}
-.pin.new{background:#d97706}.pin.master{background:#2563eb}.pin.selected{outline:3px solid #facc15;z-index:10}
-.pin:hover{filter:brightness(.92)}
 #attribution{position:absolute;left:8px;bottom:5px;z-index:3;padding:3px 6px;background:#ffffffd9;border-radius:5px;font:10px system-ui,sans-serif}
 #attribution a{color:#27587e}
 .maplibregl-ctrl-top-right{top:12px;right:9px}
 </style>
 <script defer src="https://unpkg.com/maplibre-gl@5.17.0/dist/maplibre-gl.js"></script>
-<script defer src="auto-map.js"></script>
+<script defer src="auto-map.js?v=4"></script>
 </head><body>
 <div id="map" aria-label="Интерактивная карта заявок"></div>
 <div id="status">Карта готовится…</div>
