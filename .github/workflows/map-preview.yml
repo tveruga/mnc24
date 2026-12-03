@@ -14,8 +14,9 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js .tools/test-map-geocode.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js; do node --check "$f"; done
           node .tools/test-map-geocode.js
+          node .tools/test-map-ui.js
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
@@ -33,10 +34,12 @@ jobs:
           assert needed <= ids, (needed-ids)
           assert "dhDispatchMap" in (root/'tg.js').read_text()
           assert "data-a=\"map\"" in (root/'content.js').read_text()
-          assert "window.__dhMapOverlay()" in (root/'content.js').read_text()
-          assert "window.__dhMapOverlay()" in (root/'sidebar.js').read_text()
+          assert "window.__dhMapOverlay(b)" in (root/'content.js').read_text()
+          assert "window.__dhMapOverlay(mapButton)" in (root/'sidebar.js').read_text()
           assert "map-overlay.js" in (root/'sidebar.html').read_text()
-          assert "dhGenie(" in (root/'map-overlay.js').read_text()
+          assert "dhGenie(container,false,mapOrigin)" in (root/'map-overlay.js').read_text()
+          assert "dhGenie(target,true,mapOrigin)" in (root/'map-overlay.js').read_text()
+          assert "mapButton.getBoundingClientRect()" in (root/'sidebar.js').read_text()
           assert "browser.tabs.create({url:browser.runtime.getURL('map.html')})" not in (root/'sidebar.js').read_text()
           assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
@@ -52,6 +55,10 @@ jobs:
           assert 'tiles.openfreemap.org/styles/liberty' in host
           assert "map.getSource('dh-points').setData" in host
           assert 'new maplibregl.Marker' not in host
+          assert "id:'dh-master-labels'" in host
+          assert "'text-field':['get','label']" in host
+          assert "'text-anchor':'bottom'" in host
+          assert "name:r.kind==='master'?" in js
           assert "m.type==='pick'" in host
           assert 'dhAutoMapCacheV3' in js
           assert 'id="city"' not in html and "dhYandexCity" not in js
