@@ -41,7 +41,8 @@ jobs:
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
           assert 'id="autoFrame"' in html and 'id="enable"' in html
           assert 'dhAutoMapConsent' in js and 'dhAutoMapCache' in js
-          assert 'photon.komoot.io/api' in js
+          assert 'photon.komoot.io/' in js and 'photonRequest' in js and 'scoreResult' in js
+          assert 'dhAutoMapCacheV2' in js and 'setCityView' in js
           assert 'api-maps.yandex.ru' not in js and 'geoapify.com' not in js
           assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
           host=(root/'site/auto-map.js').read_text()
@@ -54,6 +55,19 @@ jobs:
           assert 'state.consent' in js and 'coords(' in js
           assert 'geoapify.com' not in js and 'geoapify.com' not in html
           print('Map integration validated, element IDs:',len(ids))
+          PY
+      - name: Check public Photon geocoder reachability (no CRM data)
+        run: |
+          python3 - <<'PY'
+          import json,urllib.parse,urllib.request
+          url='https://photon.komoot.io/api/?'+urllib.parse.urlencode({'q':'Красноярск','limit':2,'countrycode':'RU'})
+          try:
+            request=urllib.request.Request(url,headers={'User-Agent':'DIR-HELPER-map-smoke/1.0'})
+            with urllib.request.urlopen(request,timeout=13) as response:
+              payload=json.loads(response.read(200000))
+              print('Photon HTTP',response.status,'results',len(payload.get('features',[])),'CORS',response.headers.get('access-control-allow-origin'))
+          except Exception as e:
+            print('::warning::Photon external smoke test failed:',type(e).__name__,str(e))
           PY
       - name: Build unsigned test XPI
         run: |
