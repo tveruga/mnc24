@@ -5,6 +5,8 @@
   'use strict';
   const ORIGIN_RE=/^moz-extension:\/\/[a-z0-9-]+$/i;
   let parentOrigin='',map=null,markers=[],orders=[],ready=false;
+  // Initial working area: Krasnoyarsk with nearby suburbs; CRM can override via 'view'.
+  const DEFAULT_VIEW={center:[92.89,56.025],zoom:10.7};
   const status=document.getElementById('status');
   const setStatus=t=>{status.textContent=t||'';status.classList.toggle('hidden',!t);};
   const send=(type,data={})=>{if(parentOrigin)parent.postMessage({dhAutoMap:true,type,...data},parentOrigin);};
@@ -55,7 +57,7 @@
   }
   try{
     if(!window.maplibregl)throw Error('Не удалось загрузить библиотеку карты');
-    map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[37.6173,55.7558],zoom:4,attributionControl:false});
+    map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:DEFAULT_VIEW.center,zoom:DEFAULT_VIEW.zoom,attributionControl:false});
     map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
     map.on('load',()=>{ready=true;setStatus('');send('ready');});
     map.on('error',e=>{if(!ready){setStatus('Сервис карты недоступен. Проверь интернет.');send('error',{message:'Ошибка загрузки OpenFreeMap'});}});
@@ -65,6 +67,12 @@
     parentOrigin=e.origin;
     if(e.data.type==='ping'){send(ready?'ready':'loading');return;}
     if(!ready)return;
+    if(e.data.type==='view'){
+      const c=e.data.center,z=Number(e.data.zoom);
+      if(Array.isArray(c)&&c.length===2&&Number.isFinite(c[0])&&Number.isFinite(c[1])&&Math.abs(c[0])<=85&&Math.abs(c[1])<=180)
+        map.jumpTo({center:[c[1],c[0]],zoom:Number.isFinite(z)?Math.max(5,Math.min(16,z)):10.7});
+      return;
+    }
     if(e.data.type==='draw'){draw(e.data);return;}
     if(e.data.type==='fit')boundsFit();
   });
