@@ -38,13 +38,14 @@ jobs:
           assert "browser.tabs.create({url:browser.runtime.getURL('map.html')})" not in (root/'sidebar.js').read_text()
           assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
-          assert "dhYandexConsent" in js and 'yandex.ru' in html
+          assert 'yandex.ru/map-constructor' in html
+          assert 'dhYandexKey' not in js and 'api-maps.yandex.ru' not in js
+          assert 'dhConstructorCoords' in js
           assert 'id="city"' not in html and "dhYandexCity" not in js
           assert "dhMapBranchCity" in (root/'tg.js').read_text()
           assert "waiting(st) && isToday(r.time)" in (root/'tg.js').read_text()
-          assert 'https://tveruga.github.io/mnc24/dispatch-map.html' in html
-          host=(root/'site/dispatch-map.js').read_text()
-          assert 'api-maps.yandex.ru/2.1/' in host and 'window.ymaps.geocode' in host
+          assert 'id="embed"' in html
+          assert 'yandex.ru/map-constructor/' in js
           assert 'geoapify.com' not in js and 'geoapify.com' not in html
           print('Map integration validated, element IDs:',len(ids))
           PY
@@ -67,7 +68,8 @@ jobs:
           with zipfile.ZipFile(out) as z:
               assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
-              assert b'dhYandexConsent' in z.read('map.js')
+              assert b'dhConstructorCoords' in z.read('map.js')
+              assert b'api-maps.yandex.ru' not in z.read('map.js')
               print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
           PY
       - uses: actions/upload-artifact@v4
