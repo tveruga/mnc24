@@ -6,6 +6,7 @@
   const SOURCE_RE=/^moz-extension:\/\/[a-z0-9-]+$/i;
   let parentOrigin='', key='', map=null, points=[], objects=[], lines=[], busy=false;
   const setNotice=(str)=>{notice.textContent=str;notice.classList.toggle('hidden',!str);};
+  const safeHtml=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const validPoint=(p)=>p&&Array.isArray(p.coords)&&p.coords.length===2&&Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
   const send=(type,payload={})=>{
     if(!parentOrigin)return;
@@ -52,7 +53,7 @@
       const obj=new api.Placemark(p.coords,{
         hintContent:String(master?'Мастер: '+(p.master||''):'Новая заявка')+' · №'+String(p.id),
         balloonContentHeader:String(master?'Заказ мастера':'Новая заявка')+' №'+String(p.id),
-        balloonContentBody:document.createTextNode(String(p.address||'')).textContent
+        balloonContentBody:safeHtml(p.address||'')
       },{
         preset:p.id===selected?'islands#redCircleDotIcon':master?'islands#blueCircleDotIcon':'islands#orangeCircleDotIcon',
         iconCaption:p.id===selected?'№'+p.id:master?String(p.master||'').slice(0,18):undefined
@@ -91,7 +92,8 @@
       const obj=result.geoObjects.get(0);
       if(!obj){send('geocode',{requestId:payload.requestId,coords:null});return;}
       const coords=obj.geometry.getCoordinates();
-      const precision=obj.properties.get('metaDataProperty.GeocoderMetaData.precision') || 'other';
+      const metadata=obj.properties.get('metaDataProperty') || {};
+      const precision=(metadata.GeocoderMetaData && metadata.GeocoderMetaData.precision) || 'other';
       // Нельзя считать центр города точным адресом.
       const good=['exact','number','near','range','street'].includes(precision);
       send('geocode',{requestId:payload.requestId,coords:good&&Array.isArray(coords)?coords:null,precision});
