@@ -1944,7 +1944,7 @@ async function dhAdsMapOrders(offset) {
   if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
   const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
     ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
-  const ck='scan-v4:'+ym,cached=dhAdsMapCache.get(ck);
+  const ck='scan-v5:'+ym,cached=dhAdsMapCache.get(ck);
   if(cached&&cached.result.complete&&Date.now()-cached.at<4*60e3)return cached.result;
   if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
   const task=(async()=>{
@@ -1956,32 +1956,64 @@ async function dhAdsMapOrders(offset) {
       scanned=0,sortingDesc=false,lastEpoch=Infinity,olderStreak=0,
       finished=false,finishReason='',dateField='',metaTotal=0,querySort='',
       resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0,
-      dateFallback=0,fromLocal=0,missingLocal=0,missingLocalForPeriod=0,noAddress=0,scannedWithDate=0,sourceMismatch=0;
-    let first=await dhFetchCountPage(1);
+      dateFallback=0,fromLocal=0,missingLocal=0,missingLocalForPeriod=0,noAddress=0,scannedWithDate=0,sourceMismatch=0,
+      filterApplied=false,filterFields=[],filterCandidates=0,filterAttempted=0,defaultTotal=0,defaultMonthly=0,filteredTotal=0;
+    let first=await dhFetchCountPage(1,'',null,ym),filterUrl='';
     if(!first.rows.length)throw Error('CRM не вернула список заявок');
     if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
     if(!(first.dates.createdLocal||first.dates.created))throw Error('CRM не показывает дату заявки');
     if(!first.heads.some(h=>/^адрес/i.test(h)))throw Error('CRM не показывает адрес заявки');
+    defaultTotal=first.total||first.rows.length;
+    defaultMonthly=first.rows.filter(r=>{
+      const d=dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal);
+      return d?.ym===ym;
+    }).length;
+    const candidates=first.monthSearch||[];
+    filterCandidates=candidates.length;
+    // The unfiltered list is often '37 total' because CRM applies a recent
+    // period or status scope by default. Try the real GET form date fields.
+    for(const cand of candidates){
+      try {
+        filterAttempted++;
+        const preview=await dhFetchCountPage(1,'',{url:cand.url});
+        if(!preview.dates.partner||!preview.dates.created||!preview.rows.length)continue;
+        const hits=preview.rows.filter(r=>{
+          const d=dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal);
+          return d?.ym===ym;
+        }).length;
+        const pageTotal=preview.total||preview.rows.length;
+        // The CRM must actually respond with a different set, and the
+        // month filter must improve coverage of the requested month.
+        if((pageTotal>defaultTotal||hits>defaultMonthly) &&
+            (hits>0||pageTotal>defaultTotal)){
+          first=preview;filterApplied=true;filterFields=cand.fieldNames||[];
+          filterUrl=cand.url;filteredTotal=pageTotal;
+          break;
+        }
+      }catch(_){ /* Try other date-range controls without guessing URL keys. */ }
+    }
     dateField=first.dates.created?'Время заявки (резерв: Создано лок)':'Создано (лок)';
-    // Native date sorting, only when we can read the field from the CRM itself.
+    // Native sort may preserve/change server filters; always pass the
+    // selected list URL. Reject a sorted result that drops month coverage.
     if(first.dateSort){
       try{
-        const sorted=await dhFetchCountPage(1,first.dateSort);
-        if(sorted.rows.length && sorted.dates.partner &&
-            sorted.rows.some(r=>dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))){
-          first=sorted;querySort=sorted.dateSort||first.dateSort;
-          sortingDesc=true;
+        const sorted=await dhFetchCountPage(1,first.dateSort,filterUrl?{url:filterUrl}:null);
+        const oldHits=first.rows.filter(r=>(dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))?.ym===ym).length;
+        const newHits=sorted.rows.filter(r=>(dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))?.ym===ym).length;
+        if(sorted.rows.length && sorted.dates.partner && newHits>=oldHits){
+          first=sorted;querySort=sorted.dateSort||first.dateSort;sortingDesc=true;
         }
       }catch(_){querySort='';sortingDesc=false;}
     }
     metaTotal=first.total||0;
-    const paging=first.paging||null;
+    const paging=first.paging|| (filterUrl?{url:filterUrl,key:'page'}:null);
     let lastPageSize=first.rows.length;
     const publish=()=>{
       if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
       browser.runtime.sendMessage({dhAdsMapProgress:{
         period:ym,pages,scanned,own:orders.length,matched,unknown,undated,
         fallback:dateFallback,fromLocal,missingLocal,missingLocalForPeriod,sourceMismatch,partners,noAddress,
+        filterApplied,filterCandidates,defaultTotal,filteredTotal,
         total:metaTotal,sort:!!querySort
       }}).catch(()=>{});
     };
@@ -2072,12 +2104,19 @@ async function dhAdsMapOrders(offset) {
     if(!finished && !partial){partial=true;finishReason='page-limit';}
     const branch=await dhMapBranchCity();
     for(const order of orders)if(!order.city)order.city=branch.city||'';
+    // Never call a tiny default CRM list an authoritative month total.
+    // The explicit month filter is needed to validate a limited source.
+    if(!filterApplied && defaultTotal<100 && offset===-1){
+      partial=true;
+      finishReason='default-list-limited';
+    }
     const complete=!partial&&(finishReason==='empty'||finishReason==='total');
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
       own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
       dateFallback,fromLocal,missingLocal,missingLocalForPeriod,noAddress,sourceMismatch,scannedWithDate,
-      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:4,
+      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:5,
       pagingKey:paging?.key||'page',pagingDetected:!!paging,
+      filterApplied,filterFields,filterCandidates,filterAttempted,defaultTotal,defaultMonthly,filteredTotal,
       checkedAt:Date.now()};
     // Never use a partial result as an authoritative count. Explicit force
     // refresh can also bypass this memoized snapshot.
