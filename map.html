@@ -1,52 +1,42 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Карта заявок — DIR HELPER · Конструктор Яндекса</title>
+<title>Карта заявок — DIR HELPER</title>
 <link rel="stylesheet" href="map.css">
 </head><body>
 <header class="top">
-  <div class="brand"><div class="mark">DIR</div><div><h1>Карта заявок</h1><p>Конструктор Яндекс Карт · без API-ключа</p></div></div>
+  <div class="brand"><div class="mark">DIR</div><div><h1>Карта заявок</h1><p>Автоматические метки по адресам CRM · без API-ключа</p></div></div>
   <div class="toolbar">
-    <label class="auto"><input type="checkbox" id="auto" checked> CRM: обновлять 3 мин</label>
+    <label class="auto"><input type="checkbox" id="auto" checked> Обновлять каждые 3 мин</label>
+    <button id="fit" title="Показать все отмеченные заявки">⌖ Все метки</button>
     <button id="refresh" class="primary">↻ Обновить заявки</button>
-    <button id="export" title="Выгрузить заявки с координатами в формате импорта Конструктора">↓ Экспорт CSV</button>
-    <button id="openConstructor" class="primary">Открыть Конструктор</button>
   </div>
 </header>
-<section class="hint">
- <b>Как работает:</b> DIR HELPER обновляет список заявок автоматически; карту в Конструкторе нужно обновлять вручную.
- Нажми «Экспорт CSV» → в <a href="https://yandex.ru/map-constructor/" target="_blank" rel="noopener noreferrer">Конструкторе Яндекса</a> выбери «Импорт» и загрузи файл
- → сохрани карту и вставь её iframe-ссылку ниже. <b>Каждый импорт создаёт новую карту, не обновляет прежнюю.</b>
- Для экспорта у каждой метки должны быть координаты.
+<section class="consent" id="consentPanel">
+  <div><b>Включить автоматическое определение адресов?</b>
+    <p>Для поиска координат только адрес и город заявки передаются бесплатному сервису Photon (OpenStreetMap/komoot). Имена клиентов и телефоны не передаются. Координаты сохраняются локально, чтобы не запрашивать их повторно.</p>
+  </div>
+  <button id="enable" class="primary">Разрешить и включить</button>
 </section>
-<div class="stats"><span id="counts">Загружаю список…</span><span id="updated"></span></div>
+<div class="stats"><span id="counts">Получаю заявки из CRM…</span><span id="updated"></span></div>
 <div class="notice" id="notice" role="status"></div>
 <div class="layout">
 <aside class="orders">
- <div class="section-head"><h2>Ожидают сегодня</h2><span class="num" id="nnew">0</span></div>
- <div id="newList" class="list"></div>
- <div class="section-head"><h2>На заказах у мастеров</h2><span class="num" id="nmaster">0</span></div>
- <div id="masterList" class="list"></div>
- <p class="footnote">Ближайшие мастера определяются по адресам назначенных заказов, а не GPS. «В работе СД» исключено. Расстояния — по прямой.</p>
+  <div class="section-head"><h2>Ожидают сегодня</h2><span class="num" id="nnew">0</span></div>
+  <div id="newList" class="list"></div>
+  <div class="section-head"><h2>Мастера на заказах</h2><span class="num" id="nmaster">0</span></div>
+  <div id="masterList" class="list"></div>
+  <p class="footnote">Ближайшие мастера определяются по адресу заявки, которая у них «В пути» или «В работе», а не по GPS. «В работе СД» исключено. Расстояния по прямой, не время езды.</p>
 </aside>
 <section class="map-area">
-  <div class="embed-settings">
-    <label for="embed">Ссылка на карту Конструктора (iframe)</label>
-    <input id="embed" type="text" placeholder="Вставь ссылку или код iframe от Яндекса" autocomplete="off">
-    <button id="embedSave">Показать карту</button>
-    <button id="embedClear" title="Убрать встроенную карту">×</button>
-  </div>
-  <div class="scene" id="scene">
-    <iframe id="constructorFrame" title="Созданная в Конструкторе карта Яндекса" src="about:blank" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    <div id="empty" class="empty">
-      <b>Конструктор Яндекс Карт</b>
-      Создай карту, импортируй CSV и вставь ссылку на готовую карту сюда.
-      Новые заявки отображаются слева, а сама карта меняется только после нового импорта.
-    </div>
+  <div class="map-wrap" id="mapWrap">
+    <iframe id="autoFrame" title="Карта заказов и мастеров" src="about:blank" loading="eager" referrerpolicy="no-referrer"></iframe>
+    <div id="mapMsg" class="map-msg">Нажми «Разрешить и включить», чтобы расширение само определило адреса заявок и поставило метки.</div>
+    <div class="legend"><span class="dot new"></span> Ожидает <span class="dot master"></span> Заказ мастера</div>
   </div>
   <section class="details" id="details">
     <h3>Выбери заявку слева</h3>
-    <p>Покажу её адрес, ближайших мастеров (для точек с координатами) и дам возможность добавить координаты.</p>
+    <p>Покажу её на карте и расстояния до ближайших мастеров по адресам их текущих заказов.</p>
   </section>
 </section>
 </div>
