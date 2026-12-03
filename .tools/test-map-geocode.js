@@ -1,6 +1,6 @@
 // Regression: exact-address geocoding must never pin the wrong street/house.
-const fs=require('node:fs');
-const assert=require('node:assert/strict');
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
 const main=fs.readFileSync('map.js','utf8');
 const host=fs.readFileSync('site/auto-map.js','utf8');
 function section(from,to){
