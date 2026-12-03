@@ -28,11 +28,15 @@
     if(!frame.contentWindow)return;
     frame.contentWindow.postMessage({dhYandexMap:true,type,...p},HOST);
   };
-  const queryAddress=address=>[state.city,n(address),'Россия'].filter(Boolean).join(', ');
-  const cacheKey=address=>keyOf(queryAddress(address));
+  const queryAddress=(address,city=state.city)=>{
+    const a=n(address),c=n(city);
+    // В адресе может уже быть город: не добавляем его повторно.
+    return [c&&!keyOf(a).includes(keyOf(c))?c:'',a,'Россия'].filter(Boolean).join(', ');
+  };
+  const cacheKey=(address,city=state.city)=>keyOf(queryAddress(address,city));
   function statusKind(s){return /^в (работе|пути)(\s|$)/i.test(n(s))?'master':'new';}
   function coordinates(r){
-    const c=state.cache[cacheKey(r.address)];
+    const c=state.cache[cacheKey(r.address,r.city||state.city)];
     if(c && !c.miss && isPoint(c) && Date.now()-c.at < 30*864e5)return c;
     return null;
   }
@@ -94,7 +98,7 @@
     const a=document.createElement('div');a.style.margin='9px 0';
     link(a,'https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(job.id),'Открыть в CRM');
     a.append(document.createTextNode('  ·  '));
-    link(a,'https://yandex.ru/maps/?text='+encodeURIComponent(queryAddress(job.address)),'Посмотреть в Яндекс Картах');d.append(a);
+    link(a,'https://yandex.ru/maps/?text='+encodeURIComponent(queryAddress(job.address,job.city||state.city)),'Посмотреть в Яндекс Картах');d.append(a);
     if(!isPoint(job)){d.append(document.createTextNode('Адрес ещё не определён на карте.'));return;}
     const close=nearest(job);
     if(!close.length){d.append(document.createTextNode('Нет мастеров с определёнными адресами активных заявок.'));return;}
@@ -146,7 +150,7 @@
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{pending.delete(requestId);reject(new Error('Яндекс не ответил на запрос координат'));},17000);
       pending.set(requestId,{resolve,reject,timer});
-      post('geocode',{requestId,address:queryAddress(address)});
+      post('geocode',{requestId,address});
     });
   }
   async function updatePoints(){
@@ -154,14 +158,14 @@
     state.geoPromise=(async()=>{
       state.mapped=state.raw.map(mapRow);renderLists();
       if(!state.mapReady||!state.consent)return;
-      const tasks=[...new Map(state.raw.filter(r=>n(r.address)).map(r=>[cacheKey(r.address),r.address])).entries()];
+      const tasks=[...new Map(state.raw.filter(r=>n(r.address)).map(r=>[cacheKey(r.address,r.city||state.city),r])).entries()];
       let made=0,failed=0,limit=30;
-      for(const [key,address]of tasks){
+      for(const [key,order]of tasks){
         const c=state.cache[key],live=c&&Date.now()-c.at < (c.miss?24*3600e3:30*864e5);
         if(live)continue;
         if(made>=limit)break;
         try{
-          const g=await geocode(address);
+          const g=await geocode(queryAddress(order.address,order.city||state.city));
           const arr=Array.isArray(g.coords)?g.coords:null;
           if(arr && arr.length===2 && Number.isFinite(arr[0])&&Number.isFinite(arr[1]))
             state.cache[key]={lat:arr[0],lon:arr[1],precision:g.precision==='exact'?'exact':'approximate',at:Date.now()};
@@ -189,6 +193,13 @@
       const data=await browser.runtime.sendMessage({dhDispatchMap:'orders'});
       if(!data||!data.ok)throw new Error(data&&data.err||'Нет ответа расширения');
       state.raw=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id))&&['new','master'].includes(r.kind));
+      state.city=n(data.city);
+      const cities=[...new Set(state.raw.map(r=>n(r.city)).filter(Boolean))];
+      $('cityDetected').textContent=state.city
+        ? state.city+' · '+(data.citySource||'CRM')
+        : cities.length>1 ? 'Несколько городов в заявках · берём город из каждой строки'
+        : cities.length===1 ? cities[0]+' · адреса заявок'
+        : 'Не указан в CRM · используем адрес заявки целиком';
       state.checkedAt=data.checkedAt||Date.now();state.scanned=data.scanned||0;state.partial=!!data.partial;
       state.mapped=state.raw.map(mapRow);renderLists();draw({fit:true});
       await updatePoints();
@@ -196,23 +207,23 @@
     finally{state.busy=false;b.disabled=false;b.textContent='↻ Обновить заявки';}
   }
   async function settings(){
-    const d=await browser.storage.local.get(['dhYandexCity','dhYandexKey','dhYandexConsent','dhYandexCache']);
-    state.city=n(d.dhYandexCity);state.key=n(d.dhYandexKey);state.consent=d.dhYandexConsent===true;
+    const d=await browser.storage.local.get(['dhYandexKey','dhYandexConsent','dhYandexCache']);
+    state.key=n(d.dhYandexKey);state.consent=d.dhYandexConsent===true;
     state.cache=d.dhYandexCache && typeof d.dhYandexCache==='object'?d.dhYandexCache:{};
-    $('city').value=state.city;$('apiKey').value=state.key;$('consent').checked=state.consent;
-    $('config').classList.toggle('open',!state.city||!state.key||!state.consent);
-    if(!state.key||!state.consent)empty('Сначала введи ключ Яндекс Карт, город и разреши геокодирование.');
+    $('apiKey').value=state.key;$('consent').checked=state.consent;
+    $('config').classList.toggle('open',!state.key||!state.consent);
+    if(!state.key||!state.consent)empty('Сначала введи API-ключ Яндекс Карт и разреши геокодирование.');
     // iframe мог прислать hello, пока настройки из storage.local ещё загружались.
     else if(state.frameHello&&!state.mapReady){empty('Яндекс Карты загружаются…');post('init',{key:state.key});}
   }
   $('save').onclick=async()=>{
-    const city=n($('city').value),key=n($('apiKey').value),consent=$('consent').checked;
-    if(!city||!key){showNote('Укажи город и API-ключ Яндекс Карт.');return;}
+    const key=n($('apiKey').value),consent=$('consent').checked;
+    if(!key){showNote('Укажи API-ключ Яндекс Карт.');return;}
     if(!consent){showNote('Разреши использование адресов Яндекс Картами.');return;}
-    const keyChanged=key!==state.key,cityChanged=city!==state.city;
-    state.city=city;state.key=key;state.consent=true;
-    if(cityChanged||keyChanged)state.cache={};
-    await browser.storage.local.set({dhYandexCity:city,dhYandexKey:key,dhYandexConsent:true,dhYandexCache:state.cache});
+    const keyChanged=key!==state.key;
+    state.key=key;state.consent=true;
+    if(keyChanged)state.cache={};
+    await browser.storage.local.set({dhYandexKey:key,dhYandexConsent:true,dhYandexCache:state.cache});
     $('config').classList.remove('open');showNote('');
     if(keyChanged&&state.frameHello){
       state.mapReady=false;state.frameHello=false;frame.src='https://tveruga.github.io/mnc24/dispatch-map.html';
