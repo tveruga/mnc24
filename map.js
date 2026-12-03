@@ -192,6 +192,7 @@
     return {score,lat,lon,approximate:!correctHouse};
   }
   async function photonRequest(endpoint,params,controller){
+    state.attempted++;
     const response=await fetch('https://photon.komoot.io/'+endpoint+'?'+new URLSearchParams(params),{
       method:'GET',mode:'cors',cache:'no-store',signal:controller.signal
     });
@@ -293,6 +294,24 @@
     frame.src=MAP_URL;
     mapMsg('Загружаю карту…');
   }
+  $('diag').onclick=async()=>{
+    const known=state.orders.filter(r=>good(coords(r))).length;
+    const misses=state.orders.filter(r=>state.cache[keyOf(r)]?.miss).length;
+    const details=[
+      'DIR HELPER 15.17 · Автокарта · диагностика (без адресов)',
+      'Город CRM: '+(state.city||'не определён'),
+      'Заявок: '+state.orders.length,
+      'На карте: '+known,
+      'Не найдено: '+misses,
+      'Геокодирование: '+(state.geoBusy?'идёт':'завершено'),
+      'Запросов Photon с открытия: '+state.attempted,
+      'Последняя ошибка: '+(state.geocodeError||'нет'),
+      'Карта готова: '+state.ready,
+      'Согласие на поиск: '+state.consent
+    ].join('\n');
+    try{await navigator.clipboard.writeText(details);note('Диагностика скопирована без личных данных — пришли её мне.');}
+    catch(e){window.prompt('Скопируй диагностику:',details);}
+  };
   $('enable').onclick=enable;
   $('refresh').onclick=refresh;
   $('fit').onclick=()=>{if(state.markerCount)send('fit');else{state.viewCity='';setCityView();}};
