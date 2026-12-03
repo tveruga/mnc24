@@ -134,5 +134,37 @@ assert(tg.includes('dhAdsMapProgress'),'scan must publish live counts');
 assert(ads.includes('function audit()'), 'scan audit must not disappear after geocoding');
 assert(ads.includes("id") || html.includes('id="copyDiag"'), 'diagnostics copy button available');
 
+
+{
+  // Yii/CRM can use a namespaced parameter instead of plain ?page=2.
+  const source=tg.slice(tg.indexOf('function dhCountPageLink('),
+    tg.indexOf('async function dhFetchCountPage('));
+  const extract=new Function('URL',source+'\nreturn dhCountPageLink;')(URL);
+  const links=[{
+    getAttribute(){return '/admin/domain/customer-request/index?CustomerRequestSearch-page=2&sort=-created_at';}
+  }];
+  const doc={querySelectorAll:()=>links};
+  const page=extract(doc,'https://mnc-lead-centre.ru/admin/domain/customer-request/index');
+  assert.equal(page.key,'CustomerRequestSearch-page');
+  const u=new URL(page.url);u.searchParams.set(page.key,'7');
+  assert.equal(u.searchParams.get('CustomerRequestSearch-page'),'7');
+}
+{
+  const paging={url:'https://mnc-lead-centre.ru/admin/domain/customer-request/index?CustomerRequestSearch-page=2',
+    key:'CustomerRequestSearch-page'};
+  let visited=0;
+  const scanner=mk(async (page,sort,pager)=>{
+    if(page>1){visited++;assert.equal(pager?.key,paging.key,'preserve native CRM page parameter');}
+    const data=page===1?[{id:'988001',partner:false,created:'17.11.2026 10:00',
+      createdLocal:'',address:'улица Ленина, 10',city:'Красноярск'}]:[];
+    return {...makePage(data),paging,total:1};
+  });
+  const result=await scanner.dhAdsMapOrders(-1);
+  assert.equal(result.own,1);
+  assert.equal(result.pagingDetected,true);
+}
+assert(dash.includes('rkPrevious'), 'compare map with own count from CRM campaign report');
+assert(ads.includes('function audit()'), 'persistent scan audit displayed even after geocoding');
+
 assert(host.includes("data.mode==='ads'"), 'marketing heatmap does not impact dispatch map');
 console.log('PASS own/partner/unknown filter, current + previous month, bad dates, address data and heatmap');
