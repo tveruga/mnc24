@@ -114,16 +114,20 @@
         'text-halo-width':2,'text-halo-blur':0.4
       }
     });
-    const pick=e=>{
+    // One map click handler prevents duplicate selection when a label
+    // overlaps its blue marker and both layers are hit by the same click.
+    map.on('click',e=>{
       if(pickMode)return;
-      const obj=e.features&&e.features[0];
+      const results=map.queryRenderedFeatures(e.point,{layers:[
+        'dh-master-labels','dh-master','dh-new'
+      ]});
+      const obj=results[0];
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
         send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
-    };
+    });
     for(const layer of ['dh-new','dh-master','dh-master-labels']){
-      map.on('click',layer,pick);
-      map.on('mouseenter',layer,()=>{map.getCanvas().style.cursor='pointer';});
-      map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor='';});
+      map.on('mouseenter',layer,()=>{if(!pickMode)map.getCanvas().style.cursor='pointer';});
+      map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor=pickMode?'crosshair':'';});
     }
   }
   try{
