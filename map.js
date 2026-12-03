@@ -5,17 +5,43 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const HOST='https://tveruga.github.io';
-  const MAP_URL=HOST+'/mnc24/auto-map.html';
+  const MAP_URL=HOST+'/mnc24/auto-map.html?v=2';
   const frame=$('autoFrame');
   const state={
     orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
     busy:false,geoBusy:false,cache:{},manual:{},checkedAt:0,partial:false,
-    markerCount:0,attempted:0,geocodeError:''
+    markerCount:0,attempted:0,progress:'',geocodeError:'',viewCity:''
   };
   const n=s=>String(s??'').trim();
   const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
   const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
   const keyOf=r=>norm(addressQuery(r));
+  const CITY_ZONES=[
+    {re:/красноярск/i,center:[56.012,92.872],zoom:10.65,bbox:[92.15,55.55,94.08,56.6]},
+    {re:/ачинск/i,center:[56.269,90.495],zoom:11,bbox:[90.2,56.10,90.83,56.48]},
+    {re:/тверь/i,center:[56.859,35.917],zoom:11,bbox:[35.42,56.60,36.42,57.08]}
+  ];
+  const zoneFor=city=>CITY_ZONES.find(z=>z.re.test(n(city)))||null;
+  const toLatin=v=>norm(v).replace(/[а-яё]/g,c=>({
+    а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',
+    к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',
+    х:'kh',ц:'ts',ч:'ch',ш:'sh',щ:'shch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'
+  })[c]||c);
+  function cleanAddress(value){
+    return n(value).replace(/[★*]+/g,' ').replace(/\s*,\s*,+/g,', ').replace(/\s+/g,' ').replace(/[,\s]+$/,'');
+  }
+  function streetAndHouse(value){
+    const address=cleanAddress(value);
+    const m=address.match(/(?:,\s*|\s+)(\d{1,4}[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?:\s*к(?:орп)?\.?\s*\d+)?$/i);
+    return {street:m?address.slice(0,m.index).replace(/[,\s]+$/,''):address,house:m?m[1]:''};
+  }
+  function setCityView(){
+    if(!state.ready||!n(state.city))return;
+    const cityKey=norm(state.city);
+    if(state.viewCity===cityKey)return;
+    const z=zoneFor(state.city);
+    if(z){send('view',{center:z.center,zoom:z.zoom});state.viewCity=cityKey;}
+  }
   const good=p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=85&&Math.abs(p.lon)<=180;
   const note=s=>{$('notice').textContent=s;$('notice').classList.toggle('show',!!s);};
   const mapMsg=s=>{$('mapMsg').textContent=s||'';$('mapMsg').classList.toggle('hidden',!s);};
@@ -69,7 +95,7 @@
     const known=state.orders.filter(r=>good(coords(r))).length;
     $('counts').textContent='Ожидают сегодня: '+waiting.length+' · мастеров на заказах: '+work.length+
       ' · меток: '+known+'/'+state.orders.length+(state.city?' · город: '+state.city:' · город из адресов')+
-      (state.geoBusy?' · ищу адреса…':'');
+      (state.geoBusy?' · '+(state.progress||'определяю адреса…'):'');
     $('nnew').textContent=String(waiting.length);$('nmaster').textContent=String(work.length);
     $('updated').textContent=state.checkedAt?'CRM проверена: '+new Date(state.checkedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
     for(const [id,rows]of [['newList',waiting],['masterList',work]]){
@@ -79,7 +105,7 @@
         b.type='button';
         b.innerHTML='<span class="line"><span>№'+esc(row.id)+'</span><span class="tag '+(row.kind==='master'?'master':'')+'">'+esc(row.status)+'</span></span>'+
           '<div class="addr">'+esc(row.kind==='master'?row.master+' · '+row.address:row.address||'Адрес не указан')+'</div>'+
-          '<div class="sub">'+esc(row.time||'')+' · '+(coords(row)?'✓ на карте':'⌕ ищу адрес')+'</div>';
+          '<div class="sub">'+esc(row.time||'')+' · '+(coords(row)?'✓ на карте':!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
         b.onclick=()=>select(row.id);
         root.append(b);
       }
@@ -122,7 +148,7 @@
       if(!data?.ok)throw Error(data?.err||'Не удалось получить ответ от CRM');
       state.orders=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id))&&['new','master'].includes(r.kind));
       state.city=n(data.city);state.partial=!!data.partial;state.checkedAt=data.checkedAt||Date.now();
-      render();draw({fit:true});
+      render();setCityView();draw();
       if(state.selected){
         if(state.orders.some(x=>x.id===state.selected))select(state.selected);
         else{state.selected='';$('details').replaceChildren(make('h3','','Заявка исчезла из актуального списка'));}
@@ -219,7 +245,7 @@
       frame.contentWindow.postMessage({dhAutoMap:true,type:'ping'},HOST);
     }
     if(msg.type==='ready'){
-      state.ready=true;mapMsg('');draw({fit:true});
+      state.ready=true;mapMsg('');setCityView();draw();
       if(state.consent)geocodeMissing().catch(er=>note('Ошибка поиска адресов: '+er.message));
     }
     if(msg.type==='error')mapMsg(msg.message||'Не удалось открыть карту');
@@ -234,15 +260,15 @@
   }
   $('enable').onclick=enable;
   $('refresh').onclick=refresh;
-  $('fit').onclick=()=>send('fit');
+  $('fit').onclick=()=>{if(state.markerCount)send('fit');else{state.viewCity='';setCityView();}};
   let timer=null;
   $('auto').onchange=()=>{
     clearInterval(timer);if($('auto').checked)timer=setInterval(()=>{if(!document.hidden)refresh();},180000);
   };$('auto').onchange();
   (async()=>{
-    const r=await browser.storage.local.get(['dhAutoMapConsent','dhAutoMapCache','dhConstructorCoords']);
+    const r=await browser.storage.local.get(['dhAutoMapConsent','dhAutoMapCache','dhAutoMapCacheV2','dhConstructorCoords']);
     state.consent=r.dhAutoMapConsent===true;
-    state.cache=r.dhAutoMapCache&&typeof r.dhAutoMapCache==='object'?r.dhAutoMapCache:{};
+    state.cache={...Object.fromEntries(Object.entries(r.dhAutoMapCache||{}).filter(([,v])=>good(v))),...(r.dhAutoMapCacheV2&&typeof r.dhAutoMapCacheV2==='object'?r.dhAutoMapCacheV2:{})};
     state.manual=r.dhConstructorCoords&&typeof r.dhConstructorCoords==='object'?r.dhConstructorCoords:{};
     if(state.consent)await enable();
     await refresh();
