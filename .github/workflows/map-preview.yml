@@ -14,13 +14,13 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js; do node --check "$f"; done
+          for f in *.js site/*.js; do node --check "$f"; done
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
           m=json.loads((root/'manifest.json').read_text())
           assert m['version']=='15.17', 'Preview must not bump released version'
-          assert {'https://api.geoapify.com/*','https://maps.geoapify.com/*'} <= set(m['permissions'])
+          assert not any('geoapify.com' in p for p in m['permissions'])
           assert {'map.html','map.css','map.js'} <= set(m['web_accessible_resources'])
           html=(root/'map.html').read_text()
           js=(root/'map.js').read_text()
@@ -31,7 +31,11 @@ jobs:
           assert "data-a=\"map\"" in (root/'content.js').read_text()
           assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
-          assert "dhMapConsent" in js and 'geoapify.com' in html
+          assert "dhYandexConsent" in js and 'yandex.ru' in html
+          assert 'https://tveruga.github.io/mnc24/dispatch-map.html' in html
+          host=(root/'site/dispatch-map.js').read_text()
+          assert 'api-maps.yandex.ru/2.1/' in host and 'window.ymaps.geocode' in host
+          assert 'geoapify.com' not in js and 'geoapify.com' not in html
           print('Map integration validated, element IDs:',len(ids))
           PY
       - name: Build unsigned test XPI
@@ -53,7 +57,7 @@ jobs:
           with zipfile.ZipFile(out) as z:
               assert {'map.html','map.css','map.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
-              assert b'geoapify.com' in z.read('map.js')
+              assert b'dhYandexConsent' in z.read('map.js')
               print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
           PY
       - uses: actions/upload-artifact@v4
