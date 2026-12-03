@@ -11,7 +11,7 @@ const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consen
   generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
   dateFallback:0,fromLocal:0,missingLocal:0,missingLocalForPeriod:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
   filterApplied:false,defaultTotal:0,filteredTotal:0,filterCandidates:0,filterAttempted:0,
-  lastScan:null,expected:{0:null,'-1':null}};
+  lastScan:null,expected:{0:null,'-1':null},history:null,historyReq:'',historyLoading:false};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
 const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
@@ -115,7 +115,15 @@ function audit(){
     'без даты '+(data.undated||0),
     'источник не определён '+(data.unknown||0),
     expected!==null?'отчёт по РК «Свои» '+expected:'',
-    gap?'РАСХОЖДЕНИЕ — карта неполная':''
+    gap?'РАСХОЖДЕНИЕ — карта неполная':'',
+    state.history?.ok ? (
+      'исторический отчёт CRM: '+state.history.rows+' строк'+
+      (state.history.declaredTotal?' из '+state.history.declaredTotal:'')+
+      ', адрес '+(state.history.hasAddress?'есть':'НЕТ')+
+      ', «П» '+(state.history.hasPartner?'есть':'НЕТ')+
+      ', своих адресов '+state.history.confirmedOwnAddresses
+    ) : state.history?.error ? 'исторический отчёт: '+state.history.error :
+      state.historyLoading?'запрашиваю исторический отчёт…':''
   ].filter(Boolean);
   for(const node of [...root.childNodes])if(node!==$('copyDiag'))node.remove();
   const span=document.createElement('span');span.textContent=details.join(' · ');
@@ -140,7 +148,18 @@ $('copyDiag').onclick=async()=>{
     defaultTotal:d?.defaultTotal??null,filteredTotal:d?.filteredTotal??null,
     pagingDetected:d?.pagingDetected??null,missingLocal:d?.missingLocal??null,
     missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
-    geolocated:state.orders.filter(r=>good(geocoded(r))).length
+    geolocated:state.orders.filter(r=>good(geocoded(r))).length,
+    history:state.history?{
+      ok:state.history.ok??false,rows:state.history.rows??null,
+      declaredTotal:state.history.declaredTotal??null,
+      partial:state.history.partial??null,
+      hasAddress:state.history.hasAddress??null,
+      hasPartner:state.history.hasPartner??null,
+      hasId:state.history.hasId??null,
+      confirmedOwnAddresses:state.history.confirmedOwnAddresses??null,
+      unclassified:state.history.unclassified??null,
+      heads:state.history.heads??[],error:state.history.error??null
+    }:null
   };
   const clean=JSON.stringify(payload,null,2);
   try{await navigator.clipboard.writeText(clean);
@@ -253,6 +272,56 @@ async function geocodeMore(){
       Promise.resolve().then(()=>geocodeMore()).catch(e=>status(e.message,true));
   }
 }
+// Read the report for the *same* month, not the live 37-row queue.
+// Parent runs the existing authenticated CRM report loader. The iframe can
+// only receive rows explicitly marked as own and containing valid addresses.
+// Customer phones/names are never included in the report bridge.
+const CRM_ORIGIN='https://mnc-lead-centre.ru';
+function probeHistory(){
+  if(state.historyLoading||state.loading||state.lastScan?.complete)return;
+  state.historyLoading=true;
+  const requestId=String(Date.now())+'-'+String(state.generation);
+  state.historyReq=requestId;
+  audit();
+  try{
+    window.parent.postMessage({
+      dhAdsHistoryProbe:'inspect',offset:state.offset,
+      period:state.period,requestId
+    },CRM_ORIGIN);
+  }catch(e){state.historyLoading=false;state.history={ok:false,error:'Не удалось открыть месячный отчёт'};audit();}
+}
+window.addEventListener('message',e=>{
+  if(e.source!==window.parent||e.origin!==CRM_ORIGIN||
+     e.data?.dhAdsHistoryProbe!=='result')return;
+  const m=e.data;
+  if(m.requestId!==state.historyReq||m.period!==state.period||
+     m.offset!==state.offset)return;
+  state.historyLoading=false;
+  state.history={
+    ok:m.ok===true,rows:m.rows||0,declaredTotal:m.declaredTotal||null,
+    partial:m.partial===true,hasAddress:m.hasAddress===true,
+    hasPartner:m.hasPartner===true,hasId:m.hasId===true,
+    confirmedOwnAddresses:m.confirmedOwnAddresses||0,
+    unclassified:m.unclassified||0,heads:Array.isArray(m.heads)?m.heads:[],
+    error:m.error||''
+  };
+  if(m.ok && m.hasAddress && m.hasPartner && Array.isArray(m.orders)){
+    const map=new Map(state.orders.map(r=>[String(r.id),r]));
+    for(const row of m.orders){
+      if(!row||!/^\d{5,}$/.test(String(row.id))||!n(row.address))continue;
+      if(!map.has(String(row.id)))map.set(String(row.id),{
+        id:String(row.id),address:n(row.address).slice(0,240),
+        city:state.city,date:'Отчёт CRM за '+state.period,status:''
+      });
+    }
+    const before=state.orders.length;
+    state.orders=[...map.values()];
+    render();drawn({fit:false});
+    if(state.consent && state.ready && !state.geoBusy && state.orders.length>before)
+      geocodeMore().catch(err=>status(err.message,true));
+  }
+  audit();
+});
 async function load(offset=state.offset){
   state.offset=offset;state.generation++;const generation=state.generation;
   const moment=new Date(),date=new Date(moment.getFullYear(),moment.getMonth()+offset,1);
@@ -260,7 +329,9 @@ async function load(offset=state.offset){
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  state.orders=[];state.selected='';state.complete=false;state.lastScan=null;render();audit();drawn({fit:false});
+  state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
+  state.history=null;state.historyReq='';state.historyLoading=false;
+  render();audit();drawn({fit:false});
   status('Собираю СВОИ заявки за '+labelMonth(offset)+' из CRM. Проверяю страницы…');
   try{
     const data=await browser.runtime.sendMessage({dhAdsMap:'orders',offset});
@@ -296,6 +367,7 @@ async function load(offset=state.offset){
       (!data.filterApplied?' · ФИЛЬТР МЕСЯЦА НЕ ПОДТВЕРЖДЁН':''),
       data.partial);
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
+    if(!data.complete)probeHistory();
   }catch(e){if(generation===state.generation)status('Ошибка CRM: '+(e.message||e),true);}
   finally{if(generation===state.generation){b.disabled=false;state.loading=false;}}
 }
