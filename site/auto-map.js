@@ -13,7 +13,7 @@
   const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
     Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
   const collection=features=>({type:'FeatureCollection',features});
-  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind,label:p.label||''},
+  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind,label:p.label||'',approx:p.approximate?1:0},
     geometry:{type:'Point',coordinates:[p.coords[1],p.coords[0]]}});
   function fit(){
     if(!map||!orders.length)return;
@@ -49,7 +49,7 @@
       if(!valid(raw))continue;
       const kind=raw.kind==='master'?'master':'new';
       const p={
-        id:String(raw.id),kind,coords:[raw.coords[0],raw.coords[1]],
+                id:String(raw.id),kind,coords:[raw.coords[0],raw.coords[1]],approximate:raw.approximate===true,
         // Text is a MapLibre text-field value, never parsed as HTML.
         label:kind==='master'?String(raw.name||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,64):''
       };
@@ -82,6 +82,12 @@
       filter:['==',['get','id'],''],
       paint:{'circle-radius':16,'circle-color':'#facc15','circle-opacity':.92,
         'circle-stroke-color':'#fff','circle-stroke-width':1}});
+    // Amber outline means a STREET CENTRE, not a confirmed house.
+    map.addLayer({id:'dh-approx-ring',type:'circle',source:'dh-points',
+      filter:['==',['get','approx'],1],
+      paint:{'circle-radius':15,'circle-color':'#ffffff',
+        'circle-opacity':0,'circle-stroke-color':'#f59e0b',
+        'circle-stroke-width':3.5,'circle-stroke-opacity':.94}});
     map.addLayer({id:'dh-new',type:'circle',source:'dh-points',
       filter:['==',['get','kind'],'new'],
       paint:{'circle-radius':10,'circle-color':'#d97706',
