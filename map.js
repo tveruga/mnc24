@@ -193,12 +193,11 @@
   }
   async function photonRequest(endpoint,params,controller){
     state.attempted++;
-    const response=await fetch('https://photon.komoot.io/'+endpoint+'?'+new URLSearchParams(params),{
-      method:'GET',mode:'cors',cache:'no-store',signal:controller.signal
-    });
-    if(!response.ok)throw Error('Photon HTTP '+response.status);
-    const data=await response.json();
-    return Array.isArray(data.features)?data.features:[];
+    // Browser extension background has explicit Photon host permission and can
+    // fetch even if the public geocoder returns no Access-Control-Allow-Origin.
+    const result=await browser.runtime.sendMessage({dhMapGeocode:{endpoint,params}});
+    if(!result || !result.ok)throw Error((result&&result.error)||'Нет ответа от геокодера Firefox');
+    return Array.isArray(result.features)?result.features:[];
   }
   async function geocodeOne(r){
     const city=n(r.city||state.city),zone=zoneFor(city),
