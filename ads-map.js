@@ -402,6 +402,7 @@ $('refresh').onclick=()=>{
   if(state.loading)return;
   load(state.offset);
 };
+$('history').onclick=()=>probeHistory();
 $('locate').onclick=()=>{
   if(state.loading||state.geoBusy){status('Поиск уже выполняется — дождись завершения текущей партии.');return;}
   geocodeMore().catch(e=>status(e.message,true));
