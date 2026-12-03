@@ -125,8 +125,10 @@
   function render(){
     const waiting=state.orders.filter(r=>r.kind==='new'),work=rowsOfMasters();
     const known=state.orders.filter(r=>good(coords(r))).length;
+    const approx=state.orders.filter(r=>coords(r)?.approximate===true).length;
     $('counts').textContent='Ожидают сегодня: '+waiting.length+' · мастеров на заказах: '+work.length+
-      ' · меток: '+known+'/'+state.orders.length+(state.city?' · город: '+state.city:' · город из адресов')+
+      ' · меток: '+known+'/'+state.orders.length+(approx?' (≈ улица: '+approx+')':'')+
+      (state.city?' · город: '+state.city:' · город из адресов')+
       (state.geoBusy?' · '+(state.progress||'определяю адреса…'):'');
     $('nnew').textContent=String(waiting.length);$('nmaster').textContent=String(work.length);
     $('updated').textContent=state.checkedAt?'CRM проверена: '+new Date(state.checkedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
