@@ -14,11 +14,12 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js .tools/test-ads-map.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js .tools/test-ads-map.js .tools/test-motion.js; do node --check "$f"; done
           node .tools/test-map-geocode.js
           node .tools/test-map-ui.js
           node .tools/test-map-geocode-runtime.js
           node .tools/test-ads-map.js
+          node .tools/test-motion.js
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
@@ -35,6 +36,10 @@ jobs:
           used_ads=set(re.findall(r"\$\('([^']+)'\)",ads_js))
           assert used_ads<=ids_ads,used_ads-ids_ads
           assert 'dhAdsMapOrders' in (root/'tg.js').read_text() and 'dhPartnerFlag' in (root/'tg.js').read_text()
+          assert 'maxPages=600' in (root/'tg.js').read_text()
+          assert 'dhAdsMapProgress' in (root/'tg.js').read_text()
+          assert 'dhDashMotion(true' in (root/'dashboard.js').read_text()
+          assert 'translateX(-104%)' not in (root/'dashboard.css').read_text()
           assert "id:'dh-ads-heat'" in (root/'site/auto-map.js').read_text()
           scripts=next(x['js'] for x in m['content_scripts'] if 'content.js' in x['js'])
           assert scripts.index('genie.js') < scripts.index('map-overlay.js') < scripts.index('content.js')
