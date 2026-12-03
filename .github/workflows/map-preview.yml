@@ -14,9 +14,10 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js; do node --check "$f"; done
           node .tools/test-map-geocode.js
           node .tools/test-map-ui.js
+          node .tools/test-map-geocode-runtime.js
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
@@ -45,9 +46,9 @@ jobs:
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
           assert 'id="autoFrame"' in html and 'id="enable"' in html
           assert 'dhAutoMapConsent' in js and 'dhAutoMapCache' in js
-          assert 'dhMapGeocode' in js and 'photonRequest' in js and 'scoreResult' in js
+          assert 'dhMapGeocode' in js and 'photonRequest' in js and 'scoreResult' in js and 'scoreStreet' in js
           assert 'https://photon.komoot.io/' in (root/'tg.js').read_text()
-          assert 'dhAutoMapCacheV3' in js and 'setCityView' in js
+          assert 'dhAutoMapCacheV4' in js and 'setCityView' in js
           assert 'id="diag"' in html and "scoreResult" in js
           assert 'api-maps.yandex.ru' not in js and 'geoapify.com' not in js
           assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
@@ -56,11 +57,12 @@ jobs:
           assert "map.getSource('dh-points').setData" in host
           assert 'new maplibregl.Marker' not in host
           assert "id:'dh-master-labels'" in host
+          assert "id:'dh-approx-ring'" in host
           assert "'text-field':['get','label']" in host
           assert "'text-anchor':'bottom'" in host
           assert "name:r.kind==='master'?" in js
           assert "m.type==='pick'" in host
-          assert 'dhAutoMapCacheV3' in js
+          assert 'dhAutoMapCacheV4' in js
           assert 'id="city"' not in html and "dhYandexCity" not in js
           assert "dhMapBranchCity" in (root/'tg.js').read_text()
           assert "waiting(st) && isToday(r.time)" in (root/'tg.js').read_text()
