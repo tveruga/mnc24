@@ -1,43 +1,53 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Карта заявок — DIR HELPER</title>
+<title>Карта заявок — DIR HELPER · Конструктор Яндекса</title>
 <link rel="stylesheet" href="map.css">
 </head><body>
 <header class="top">
-  <div class="brand"><div class="mark">DIR</div><div><h1>Карта заявок</h1><p>Ближайшие мастера по адресу текущего заказа</p></div></div>
+  <div class="brand"><div class="mark">DIR</div><div><h1>Карта заявок</h1><p>Конструктор Яндекс Карт · без API-ключа</p></div></div>
   <div class="toolbar">
-    <label class="auto"><input type="checkbox" id="auto" checked> Автообновление 3 мин</label>
+    <label class="auto"><input type="checkbox" id="auto" checked> CRM: обновлять 3 мин</label>
     <button id="refresh" class="primary">↻ Обновить заявки</button>
-    <button id="settings">⚙ Настройки карты</button>
+    <button id="export" title="Выгрузить заявки с координатами в формате импорта Конструктора">↓ Экспорт CSV</button>
+    <button id="openConstructor" class="primary">Открыть Конструктор</button>
   </div>
 </header>
-<section class="config" id="config">
-  <div class="form"><label>Город определяется автоматически из CRM <span id="cityDetected" style="font-size:13px;font-weight:700;color:#166534">Проверяю филиал…</span></label>
-  <label>API-ключ Яндекс Карт <input type="password" id="apiKey" placeholder="Вставьте свой ключ" autocomplete="off"></label>
-  <button id="save" class="primary">Сохранить и показать карту</button></div>
-  <label class="consent"><input type="checkbox" id="consent"> Разрешаю использовать адреса заявок в Яндекс Картах для определения координат.</label>
-  <p>Ключ для JavaScript API 2.1 можно создать в <a href="https://yandex.ru/maps-api/console" target="_blank" rel="noopener noreferrer">кабинете разработчика Яндекса</a>. Ключ сохраняется локально в Firefox и передаётся карте, загружаемой с сайта проекта <b>tveruga.github.io</b>. Адреса отправляются Яндексу для определения координат, а имена и телефоны клиентов не передаются. Карту можно включить только после вашего согласия. <b>Местоположение мастеров — адрес их активной заявки, а не GPS.</b> В кабинете Яндекса ограничьте ключ доменом tveruga.github.io; при необходимости проверьте тарифы.</p>
+<section class="hint">
+ <b>Как работает:</b> DIR HELPER обновляет список заявок автоматически; карту в Конструкторе нужно обновлять вручную.
+ Нажми «Экспорт CSV» → в <a href="https://yandex.ru/map-constructor/" target="_blank" rel="noopener noreferrer">Конструкторе Яндекса</a> выбери «Импорт» и загрузи файл
+ → сохрани карту и вставь её iframe-ссылку ниже. <b>Каждый импорт создаёт новую карту, не обновляет прежнюю.</b>
+ Для экспорта у каждой метки должны быть координаты.
 </section>
 <div class="stats"><span id="counts">Загружаю список…</span><span id="updated"></span></div>
 <div class="notice" id="notice" role="status"></div>
 <div class="layout">
 <aside class="orders">
-  <div class="section-head"><h2>Ожидают раздачи</h2><span class="num" id="nnew">0</span></div>
-  <div id="newList" class="list"></div>
-  <div class="section-head"><h2>Занятые мастера</h2><span class="num" id="nmaster">0</span></div>
-  <div id="masterList" class="list"></div>
-  <p class="footnote">Расстояния считаются по прямой. Мастер может уже уехать с адреса. Перед назначением подтвердите его доступность.</p>
+ <div class="section-head"><h2>Ожидают сегодня</h2><span class="num" id="nnew">0</span></div>
+ <div id="newList" class="list"></div>
+ <div class="section-head"><h2>На заказах у мастеров</h2><span class="num" id="nmaster">0</span></div>
+ <div id="masterList" class="list"></div>
+ <p class="footnote">Ближайшие мастера определяются по адресам назначенных заказов, а не GPS. «В работе СД» исключено. Расстояния — по прямой.</p>
 </aside>
 <section class="map-area">
-  <div id="scene" class="scene" tabindex="0" aria-label="Интерактивная карта">
-    <iframe id="yandexFrame" title="Яндекс Карты — заявки и мастера" src="https://tveruga.github.io/mnc24/dispatch-map.html" loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    <div id="empty" class="empty">Введите ключ Яндекс Карт и разрешите определение координат.</div>
-    <div class="map-controls"><button id="zoomIn" title="Приблизить">+</button><button id="zoomOut" title="Отдалить">−</button><button id="fit" title="Показать все метки">⌖</button></div>
-    <div class="map-key"><span class="dot new"></span> Новая заявка <span class="dot master"></span> Заказ мастера</div>
-
+  <div class="embed-settings">
+    <label for="embed">Ссылка на карту Конструктора (iframe)</label>
+    <input id="embed" type="text" placeholder="Вставь ссылку или код iframe от Яндекса" autocomplete="off">
+    <button id="embedSave">Показать карту</button>
+    <button id="embedClear" title="Убрать встроенную карту">×</button>
   </div>
-  <div class="details" id="details"><b>Выбери новую заявку</b><span>Покажу ближайших мастеров по адресу их текущей заявки.</span></div>
+  <div class="scene" id="scene">
+    <iframe id="constructorFrame" title="Созданная в Конструкторе карта Яндекса" src="about:blank" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <div id="empty" class="empty">
+      <b>Конструктор Яндекс Карт</b>
+      Создай карту, импортируй CSV и вставь ссылку на готовую карту сюда.
+      Новые заявки отображаются слева, а сама карта меняется только после нового импорта.
+    </div>
+  </div>
+  <section class="details" id="details">
+    <h3>Выбери заявку слева</h3>
+    <p>Покажу её адрес, ближайших мастеров (для точек с координатами) и дам возможность добавить координаты.</p>
+  </section>
 </section>
 </div>
 <script src="map.js"></script>
