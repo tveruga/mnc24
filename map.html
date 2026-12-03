@@ -13,7 +13,7 @@
   </div>
 </header>
 <section class="config" id="config">
-  <div class="form"><label>Город <input id="city" placeholder="Например, Красноярск" autocomplete="off"></label>
+  <div class="form"><label>Город определяется автоматически из CRM <span id="cityDetected" style="font-size:13px;font-weight:700;color:#166534">Проверяю филиал…</span></label>
   <label>API-ключ Яндекс Карт <input type="password" id="apiKey" placeholder="Вставьте свой ключ" autocomplete="off"></label>
   <button id="save" class="primary">Сохранить и показать карту</button></div>
   <label class="consent"><input type="checkbox" id="consent"> Разрешаю использовать адреса заявок в Яндекс Картах для определения координат.</label>
@@ -32,7 +32,7 @@
 <section class="map-area">
   <div id="scene" class="scene" tabindex="0" aria-label="Интерактивная карта">
     <iframe id="yandexFrame" title="Яндекс Карты — заявки и мастера" src="https://tveruga.github.io/mnc24/dispatch-map.html" loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    <div id="empty" class="empty">Сохраните город и ключ Яндекс Карт, чтобы увидеть заявки на карте.</div>
+    <div id="empty" class="empty">Введите ключ Яндекс Карт и разрешите определение координат.</div>
     <div class="map-controls"><button id="zoomIn" title="Приблизить">+</button><button id="zoomOut" title="Отдалить">−</button><button id="fit" title="Показать все метки">⌖</button></div>
     <div class="map-key"><span class="dot new"></span> Новая заявка <span class="dot master"></span> Заказ мастера</div>
 
