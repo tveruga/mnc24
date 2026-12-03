@@ -14,11 +14,12 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js .tools/test-ads-map.js .tools/test-motion.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js .tools/test-ads-map.js .tools/test-ads-history.js .tools/test-motion.js; do node --check "$f"; done
           node .tools/test-map-geocode.js
           node .tools/test-map-ui.js
           node .tools/test-map-geocode-runtime.js
           node .tools/test-ads-map.js
+          node .tools/test-ads-history.js
           node .tools/test-motion.js
           python3 - <<'PY'
           import json, pathlib, re
