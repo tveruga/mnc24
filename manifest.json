@@ -27,7 +27,9 @@
     "webRequest",
     "webRequestBlocking",
     "cookies",
-    "https://api.telegram.org/*"
+    "https://api.telegram.org/*",
+    "https://api.geoapify.com/*",
+    "https://maps.geoapify.com/*"
   ],
   "content_scripts": [
     {
@@ -73,7 +75,10 @@
     "theme.js",
     "icon.svg",
     "layout.css",
-    "genie.js"
+    "genie.js",
+    "map.html",
+    "map.css",
+    "map.js"
   ],
   "options_ui": {
     "page": "options.html",
