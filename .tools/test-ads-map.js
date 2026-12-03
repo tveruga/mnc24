@@ -31,7 +31,7 @@ let calls=[];
 const mk=(pageLoader=async p=>pages[p]||makePage([]))=>{
   const body=tg.slice(a,b);
   return new Function('dhFetchCountPage','dhMapBranchCity','Date',body+
-   '\nreturn {dhAdsDateParts,dhAdsMapOrders};')(async p=>{calls.push(p);return pageLoader(p);},
+   '\nreturn {dhAdsDateParts,dhAdsMapOrders};')(async (p,...args)=>{calls.push(p);return pageLoader(p,...args);},
      async()=>({city:'Красноярск',source:'CRM'}),FakeDate);
 };
 const instance=mk();
