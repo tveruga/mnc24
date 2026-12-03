@@ -14,10 +14,11 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js .tools/test-map-ui.js .tools/test-map-geocode-runtime.js .tools/test-ads-map.js; do node --check "$f"; done
           node .tools/test-map-geocode.js
           node .tools/test-map-ui.js
           node .tools/test-map-geocode-runtime.js
+          node .tools/test-ads-map.js
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
@@ -25,7 +26,16 @@ jobs:
           assert m['version']=='15.17', 'Preview must not bump released version'
           assert not any('geoapify.com' in p for p in m['permissions'])
           assert 'https://photon.komoot.io/*' in m['permissions']
-          assert {'map.html','map.css','map.js','map-overlay.js'} <= set(m['web_accessible_resources'])
+          assert {'map.html','map.css','map.js','map-overlay.js','ads-map.html','ads-map.js','ads-map.css'} <= set(m['web_accessible_resources'])
+          assert 'adGeoSection()' in (root/'dashboard.js').read_text()
+          assert 'Карта своей рекламы' in (root/'dashboard.js').read_text()
+          ads_html=(root/'ads-map.html').read_text()
+          ads_js=(root/'ads-map.js').read_text()
+          ids_ads=set(re.findall(r'\bid="([^"]+)"',ads_html))
+          used_ads=set(re.findall(r"\$\('([^']+)'\)",ads_js))
+          assert used_ads<=ids_ads,used_ads-ids_ads
+          assert 'dhAdsMapOrders' in (root/'tg.js').read_text() and 'dhPartnerFlag' in (root/'tg.js').read_text()
+          assert "id:'dh-ads-heat'" in (root/'site/auto-map.js').read_text()
           scripts=next(x['js'] for x in m['content_scripts'] if 'content.js' in x['js'])
           assert scripts.index('genie.js') < scripts.index('map-overlay.js') < scripts.index('content.js')
           html=(root/'map.html').read_text()
@@ -101,7 +111,7 @@ jobs:
                       z.writestr('manifest.json',json.dumps(m,ensure_ascii=False,indent=2)+'\n')
                   else: z.write(f,f.as_posix())
           with zipfile.ZipFile(out) as z:
-              assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
+              assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json','ads-map.html','ads-map.js','ads-map.css'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
               assert b'dhAutoMapConsent' in z.read('map.js')
               assert b'dhMapGeocode' in z.read('map.js')
