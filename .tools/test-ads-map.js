@@ -156,11 +156,14 @@ assert(ads.includes("id") || html.includes('id="copyDiag"'), 'diagnostics copy b
   const scanner=mk(async (page,sort,pager)=>{
     if(page>1){visited++;assert.equal(pager?.key,paging.key,'preserve native CRM page parameter');}
     const data=page===1?[{id:'988001',partner:false,created:'17.11.2026 10:00',
-      createdLocal:'',address:'улица Ленина, 10',city:'Красноярск'}]:[];
-    return {...makePage(data),paging,total:1};
+      createdLocal:'',address:'улица Ленина, 10',city:'Красноярск'}]:
+      page===2?[{id:'988002',partner:false,created:'19.11.2026 10:00',
+      createdLocal:'',address:'улица Мира, 22',city:'Красноярск'}]:[];
+    return {...makePage(data),paging,total:2};
   });
   const result=await scanner.dhAdsMapOrders(-1);
-  assert.equal(result.own,1);
+  assert.equal(result.own,2);
+  assert(visited>=1);
   assert.equal(result.pagingDetected,true);
 }
 assert(dash.includes('rkPrevious'), 'compare map with own count from CRM campaign report');
