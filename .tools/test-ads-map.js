@@ -1,0 +1,63 @@
+/* Regression: geography of own advertising leads, month filter and page scan. */
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const tg=fs.readFileSync('tg.js','utf8');
+const dash=fs.readFileSync('dashboard.js','utf8');
+const ads=fs.readFileSync('ads-map.js','utf8');
+const html=fs.readFileSync('ads-map.html','utf8');
+const host=fs.readFileSync('site/auto-map.js','utf8');
+const a=tg.indexOf('function dhAdsDateParts('),b=tg.indexOf("browser.runtime.onMessage.addListener(m=>{",a);
+assert(a>0&&b>a,'Monthly map parser and collector exist');
+class FakeDate extends Date{
+  constructor(...args){super(...(args.length?args:['2026-12-03T10:00:00']));}
+  static now(){return new Date('2026-12-03T10:00:00').getTime();}
+}
+const rows=[
+ {id:'111111',createdLocal:'03.12.2026 10:00',partner:false, address:'Амурская улица, 18', city:'Красноярск',status:'В работе СД'},
+ {id:'111112',createdLocal:'02.12.2026 10:00',partner:true, address:'партнерская улица, 2', city:'Красноярск'},
+ {id:'111113',createdLocal:'01.12.2026 10:00',partner:null, address:'неопределенная улица, 3', city:'Красноярск'},
+ {id:'111114',createdLocal:'30.11.2026 10:00',partner:false, address:'улица Ленина, 10', city:'Красноярск'},
+ {id:'111115',createdLocal:'16.11.2026 10:00',partner:false, address:'улица Мира, 22', city:'Красноярск'},
+ {id:'111116',createdLocal:'02.11.2026 10:00',partner:true, address:'партнерская улица, 1', city:'Красноярск'},
+ {id:'111117',createdLocal:'15.10.2026 10:00',partner:false, address:'старая улица, 4', city:'Красноярск'},
+ {id:'111118',createdLocal:'10.09.2026 10:00',partner:false, address:'очень старая, 1', city:'Красноярск'}
+];
+function makePage(row,partner=true){
+  return{rows:row,heads:['ID','П','Статус','Создано (лок)','Адрес','Город'],
+    dates:{createdLocal:true,created:true,partner},total:8};
+}
+const pages={1:makePage(rows.slice(0,4)),2:makePage(rows.slice(4,7)),3:makePage(rows.slice(7,8)),4:makePage([])};
+let calls=[];
+const mk=(pageLoader=async p=>pages[p]||makePage([]))=>{
+  const body=tg.slice(a,b);
+  return new Function('dhFetchCountPage','dhMapBranchCity','Date',body+
+   '\nreturn {dhAdsDateParts,dhAdsMapOrders};')(async p=>{calls.push(p);return pageLoader(p);},
+     async()=>({city:'Красноярск',source:'CRM'}),FakeDate);
+};
+const instance=mk();
+assert.equal(instance.dhAdsDateParts('03.12.2026 12:00').ym,'2026-12');
+assert.equal(instance.dhAdsDateParts('2026-11-18 07:25').ym,'2026-11');
+assert.equal(instance.dhAdsDateParts('31.11.2026'),null);
+assert.equal(instance.dhAdsDateParts('03.12.26').ym,'2026-12');
+const current=await instance.dhAdsMapOrders(0);
+assert.equal(current.period,'2026-12');
+assert.deepEqual(current.orders.map(x=>x.id),['111111']);
+assert.equal(current.orders[0].status,'В работе СД','own includes all statuses including SD');
+assert.equal(current.partners,1);
+assert.equal(current.unknown,1);
+assert.equal(current.source,'Создано (лок)');
+const last=await instance.dhAdsMapOrders(-1);
+assert.equal(last.period,'2026-11');
+assert.deepEqual(last.orders.map(x=>x.id),['111114','111115']);
+assert(last.orders.every(x=>x.address&&!x.address.includes('партнерская')));
+await assert.rejects(instance.dhAdsMapOrders(-2),/текущий и прошлый/);
+const missing=mk(async p=>({...makePage(rows.slice(0,1),false),total:1}));
+await assert.rejects(missing.dhAdsMapOrders(0),/колонку «П»/);
+assert(dash.includes('adGeoSection()'), 'embed geo map after advertising reports');
+assert(dash.includes('src="\${esc(src)}"'), 'iframe bound to extension URL');
+assert(html.includes('id="now"') && html.includes('id="prev"'), 'both month controls exist');
+assert(ads.includes("dhAdsMap:'orders',offset"), 'month switch requests filtered CRM data');
+assert(ads.includes('browser.runtime.sendMessage({dhMapGeocode'), 'geocode address via privileged extension background');
+assert(host.includes("id:'dh-ads-heat'"), 'marketing heatmap is available');
+assert(host.includes("data.mode==='ads'"), 'marketing heatmap does not impact dispatch map');
+console.log('PASS own/partner/unknown filter, current + previous month, bad dates, address data and heatmap');
