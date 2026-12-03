@@ -1858,7 +1858,7 @@ async function dhAdsMapOrders(offset) {
       scanned=0,sortingDesc=false,lastEpoch=Infinity,olderStreak=0,
       finished=false,finishReason='',dateField='',metaTotal=0,querySort='',
       resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0,
-      dateFallback=0,fromLocal=0,noAddress=0,scannedWithDate=0,sourceMismatch=0;
+      dateFallback=0,fromLocal=0,missingLocal=0,noAddress=0,scannedWithDate=0,sourceMismatch=0;
     let first=await dhFetchCountPage(1);
     if(!first.rows.length)throw Error('CRM не вернула список заявок');
     if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
@@ -1882,7 +1882,7 @@ async function dhAdsMapOrders(offset) {
       if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
       browser.runtime.sendMessage({dhAdsMapProgress:{
         period:ym,pages,scanned,own:orders.length,matched,unknown,undated,
-        fallback:dateFallback,fromLocal,sourceMismatch,partners,noAddress,
+        fallback:dateFallback,fromLocal,missingLocal,sourceMismatch,partners,noAddress,
         total:metaTotal,sort:!!querySort
       }}).catch(()=>{});
     };
@@ -1904,7 +1904,7 @@ async function dhAdsMapOrders(offset) {
         const d=crm||local;
         const raw=crm?row.created:row.createdLocal;
         if(!d){undated++;continue;}
-        if(crm){fromLocal+=0;if(local&&crm.ym!==local.ym)sourceMismatch++;}
+        if(crm){if(!local)missingLocal++;if(local&&crm.ym!==local.ym)sourceMismatch++;}
         else {dateFallback++;}
         if(local)fromLocal++;
         scannedWithDate++;
@@ -1975,7 +1975,7 @@ async function dhAdsMapOrders(offset) {
     const complete=!partial&&(finishReason==='empty'||finishReason==='total');
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
       own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
-      dateFallback,fromLocal,noAddress,sourceMismatch,scannedWithDate,
+      dateFallback,fromLocal,missingLocal,noAddress,sourceMismatch,scannedWithDate,
       complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:3,
       checkedAt:Date.now()};
     // Never use a partial result as an authoritative count. Explicit force
