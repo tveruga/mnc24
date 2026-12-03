@@ -28,12 +28,38 @@
     х:'kh',ц:'ts',ч:'ch',ш:'sh',щ:'shch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'
   })[c]||c);
   function cleanAddress(value){
-    return n(value).replace(/[★*]+/g,' ').replace(/\s*,\s*,+/g,', ').replace(/\s+/g,' ').replace(/[,\s]+$/,'');
+    return n(value).replace(/[★*]+/g,' ')
+      .replace(/(?:,\s*|\s+)(?:квартира|кв\.)\s*№?\s*\d+[а-яa-z]?\s*$/i,'')
+      .replace(/\s*,\s*,+/g,', ').replace(/\s+/g,' ').replace(/[,\s]+$/,'');
   }
   function streetAndHouse(value){
     const address=cleanAddress(value);
-    const m=address.match(/(?:,\s*|\s+)(\d{1,4}[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?:\s*к(?:орп)?\.?\s*\d+)?$/i);
+    const m=address.match(/(?:,\s*|\s+)(\d{1,4}[а-яa-z]?(?:\/\d+[а-яa-z]?)?(?:\s*(?:к(?:орп)?\.?|корпус|стр(?:оение)?\.?)\s*\d+[а-яa-z]?)?)$/i);
     return {street:m?address.slice(0,m.index).replace(/[,\s]+$/,''):address,house:m?m[1]:''};
+  }
+  const STREET_STOP=new Set([
+    'ulitsa','ul','prospekt','pr','proezd','pereulok','per','bulvar','shosse',
+    'naberezhnaya','mikrorayon','mk','doroga','tupik','street','st','ave',
+    'avenue','road','lane','drive','blvd'
+  ]);
+  function streetTokens(value){
+    return toLatin(value).replace(/[^a-z0-9]+/g,' ').split(/\s+/)
+      .filter(x=>x&&x.length>1&&!STREET_STOP.has(x));
+  }
+  function streetType(value){
+    const v=' '+toLatin(value).replace(/[^a-z0-9]+/g,' ')+' ';
+    if(/\s(?:prospekt|avenue|ave)\s/.test(v))return 'avenue';
+    if(/\s(?:ulitsa|street|st)\s/.test(v))return 'street';
+    if(/\s(?:proezd|drive)\s/.test(v))return 'drive';
+    if(/\s(?:pereulok|lane)\s/.test(v))return 'lane';
+    if(/\s(?:shosse|road)\s/.test(v))return 'road';
+    if(/\s(?:bulvar|blvd)\s/.test(v))return 'boulevard';
+    return '';
+  }
+  function houseKey(value){
+    return toLatin(value).replace(/[^a-z0-9/]/g,'')
+      .replace(/korpus|korp|k(?=\d)/g,'k')
+      .replace(/stroenie|str/g,'s');
   }
   function setCityView(){
     if(!state.ready||!n(state.city))return;
@@ -178,18 +204,22 @@
     if(p.countrycode && norm(p.countrycode)!=='ru')return null;
     const zone=zoneFor(row.city||state.city),[lon,lat]=c;
     if(zone && (lon<zone.bbox[0]||lon>zone.bbox[2]||lat<zone.bbox[1]||lat>zone.bbox[3]))return null;
-    const compareStreet=norm(p.street||p.name||'');
-    const words=norm(street).replace(/[^\p{L}\d\s-]/gu,' ').split(/\s+/)
-      .filter(w=>w.length>=3&&!/^(улица|проспект|переулок|бульвар|проезд|шоссе|тупик|набережная|дорога|микрорайон|ул|пр|пер|лет)$/i.test(w));
-    const streetMatches=words.some(w=>compareStreet.includes(w)||toLatin(compareStreet).includes(toLatin(w)));
-    const foundHouse=norm(p.housenumber||''),correctHouse=!!house&&!!foundHouse&&norm(house)===foundHouse;
-    if(house&&foundHouse&&!correctHouse)return null;
-    if(!streetMatches&&!correctHouse)return null;
-    const city=norm(row.city||state.city),responseCity=norm(p.city||p.locality||p.county||'');
-    if(!zone&&city&&responseCity&&!responseCity.includes(city)&&!toLatin(responseCity).includes(toLatin(city)))return null;
-    let score=(zone?4:0)+(streetMatches?6:0)+(correctHouse?8:0)+(p.housenumber?3:0)+(p.street?1:0);
-    if(city&&(responseCity.includes(city)||toLatin(responseCity).includes(toLatin(city))))score+=3;
-    return {score,lat,lon,approximate:!correctHouse};
+    const requestedHouse=houseKey(house),resultHouse=houseKey(p.housenumber||'');
+    // No street centroids, no missing house number, no wrong building.
+    if(!requestedHouse||!resultHouse||requestedHouse!==resultHouse)return null;
+    const expected=streetTokens(street),actual=streetTokens(p.street||p.name||'');
+    // Require EVERY meaningful token: one common word is not enough.
+    if(!expected.length||!expected.every(word=>actual.includes(word)))return null;
+    const requestedType=streetType(street),resultType=streetType(p.street||p.name||'');
+    if(requestedType&&resultType&&requestedType!==resultType)return null;
+    const branch=norm(row.city||state.city),place=norm(p.city||p.locality||'');
+    const address=norm(row.address||'');
+    if(branch&&place&&toLatin(place)!==toLatin(branch) &&
+       !toLatin(place).includes(toLatin(branch)) &&
+       !toLatin(address).includes(toLatin(place)))return null;
+    let score=20+(zone?2:0)+(requestedType&&resultType?1:0);
+    if(branch&&place&&toLatin(place)===toLatin(branch))score+=3;
+    return {score,lat,lon,approximate:false,verified:true};
   }
   async function photonRequest(endpoint,params,controller){
     state.attempted++;
