@@ -1158,10 +1158,24 @@ function adSection(name, src, opts) {
     ${chart}
     ${opts.donut ? `<div class="row2"><div class="card"><div class="ch"><div class="ct">Доли</div></div><div id="${id}-d"></div></div><div>${groupHTML}</div></div>` : groupHTML}`;
 }
+// География обращений — в самом низу вкладки «Реклама».
+function adGeoSection() {
+  const src=browser.runtime.getURL('ads-map.html');
+  return `<h2 class="sec">Карта своей рекламы · география заявок</h2>
+    <div class="card dh-ads-geo-card">
+      <iframe class="dh-ads-geo-frame" title="Карта заявок из своей рекламы за текущий и прошлый месяц"
+        src="${esc(src)}" loading="lazy"></iframe>
+      <div class="muted" style="font-size:11px;margin-top:8px">
+        Источник: CRM, заявки с признаком «своя» (без отметки партнёра в колонке «П») по дате создания.
+        Плотность обращений не равна конверсии без данных о числе разнесённых листовок по районам.
+      </div>
+    </div>`;
+}
 function renderAds() {
-  if (!ADS) { view.innerHTML = ADS_ERR ? `<div class="err">${esc(ADS_ERR)}</div>` : `<div class="loading"><div class="spin"></div>Собираю «Реклама» и «Отчет по РК» за ${ADS_PER === 'week' ? 'эту и прошлую неделю' : 'этот и прошлый месяц'}…</div>`; return; }
+  if (!ADS) { view.innerHTML = (ADS_ERR ? `<div class="err">${esc(ADS_ERR)}</div>` : `<div class="loading"><div class="spin"></div>Собираю «Реклама» и «Отчет по РК» за ${ADS_PER === 'week' ? 'эту и прошлую неделю' : 'этот и прошлый месяц'}…</div>`) + adGeoSection(); return; }
   view.innerHTML = adSection('Реклама: выдано и разнесено', ADS.ad, { id: 'ad' }) +
-    adSection('Отчёт по РК: заявки от рекламных кампаний', ADS.rk, { id: 'rk', donut: true, sortRe: /сво|наш/i });
+    adSection('Отчёт по РК: заявки от рекламных кампаний', ADS.rk, { id: 'rk', donut: true, sortRe: /сво|наш/i }) +
+    adGeoSection();
   requestAnimationFrame(() => requestAnimationFrame(() => view.querySelectorAll('.tb').forEach((x) => x.classList.add('on'))));
 }
 
