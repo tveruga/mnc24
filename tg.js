@@ -965,6 +965,7 @@ async function dhFetchCountPage(page) {
   const h = match.heads, index = (re) => h.findIndex((x) => re.test(x));
   const iMaster = index(/^(мастер|исполнитель|сотрудник)/i), iId = index(/^(id|№|номер)/i);
   const iStatus = index(/^статус/i), iType = index(/^тип/i);
+  const iAddress = index(/^адрес/i), iCity = index(/^город$/i);
   const iCreated = index(/^(время заявки|дата.*заявк|время поступлен|создан|поступил)/i);
   const iClosed = index(/^(закрыто|дата.*закрыт|время.*закрыт|дата.*проведен)/i);
   const iAssigned = index(/^(дата|время).*(назнач|выдач|передач|отдач)|^(назнач|выдан).*(дата|время)/i);
@@ -974,7 +975,7 @@ async function dhFetchCountPage(page) {
     const c = (i) => (i >= 0 && tr.cells[i] ? norm(tr.cells[i].textContent) : '');
     const rawId = c(iId >= 0 ? iId : 0);
     const id = (rawId.match(/\d{5,}/) || [])[0];
-    return { id, master: c(iMaster), status: c(iStatus), type: c(iType),
+    return { id, master: c(iMaster), status: c(iStatus), type: c(iType), address: c(iAddress), city: c(iCity),
       created: c(iCreated), createdLocal: c(iCreatedLocal), partner: iPartner >= 0 ? dhPartnerFlag(tr.cells[iPartner]) : null,
       closed: c(iClosed), assigned: c(iAssigned) };
   }).filter((r) => r.id);
@@ -1800,4 +1801,108 @@ browser.runtime.onMessage.addListener(m => {
     }catch(e){return {ok:false,error:e?.name==='AbortError'?'Photon не ответил за 12 секунд':String(e?.message||e)};}
     finally{clearTimeout(timer);}
   })();
+});
+
+
+// ===== Геоаналитика «Реклама»: заявки именно из нашей рекламы =====
+// Правило классификации точно такое же, как в dhTodayCounts: колонка «П»
+// должна явно обозначать отсутствие партнёра. Неопределённые не считаются
+// собственными; иначе карта искусственно завысила бы эффективность рекламы.
+// Считаем по «Создано (лок)», если столбец доступен, иначе «Время заявки».
+function dhAdsDateParts(v) {
+  const s=String(v||''),iso=s.match(/(?:^|[^\d])(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/),
+    dmy=s.match(/(?:^|[^\d])(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  const a=iso?[+iso[1],+iso[2],+iso[3],+(iso[4]||0),+(iso[5]||0)]:
+    dmy?[(+dmy[3]<100?2000 + +dmy[3]:+dmy[3]),+dmy[2],+dmy[1],+(dmy[4]||0),+(dmy[5]||0)]:null;
+  if(!a)return null;
+  const [y,m,d,h,mi]=a,checked=new Date(y,m-1,d,h,mi);
+  if(checked.getFullYear()!==y||checked.getMonth()!==m-1||checked.getDate()!==d ||
+     h>23||mi>59||y<2020)return null;
+  return {ym:y+'-'+String(m).padStart(2,'0'),epoch:checked.getTime()};
+}
+let dhAdsMapCache=new Map(),dhAdsMapTask=new Map();
+async function dhAdsMapOrders(offset) {
+  offset=Number(offset);
+  if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
+  const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
+    ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
+  const ck=ym, cached=dhAdsMapCache.get(ck);
+  if(cached&&Date.now()-cached.at<4*60e3)return cached.result;
+  if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
+  const task=(async()=>{
+    const seen=new Set(),orders=[],maxPages=100,groupSize=4;
+    let pages=0,partial=false,unknown=0,partners=0,undated=0,matched=0,
+      scanned=0,hasPartner=false,hasDate=false,hasAddress=false,
+      sortingDesc=true,lastEpoch=Infinity,olderStreak=0,finished=false,
+      dateField='',metaTotal=0;
+    for(let start=1;start<=maxPages&&!finished;start+=groupSize){
+      const ids=Array.from({length:Math.min(groupSize,maxPages-start+1)},(_,i)=>start+i);
+      const results=await Promise.all(ids.map(async id=>{
+        try{return await dhFetchCountPage(id);}
+        catch(e){return {err:String(e&&e.message||e)};}
+      }));
+      for(let j=0;j<results.length;j++){
+        const page=results[j],pageNo=ids[j];
+        if(page.err) {
+          if(!pages)throw Error('CRM: '+page.err);
+          partial=true;finished=true;break;
+        }
+        if(!page.rows.length) {finished=true;break;}
+        pages++;
+        if(pageNo===1){
+          hasPartner=!!page.dates.partner;
+          hasDate=!!(page.dates.createdLocal||page.dates.created);
+          dateField=page.dates.createdLocal?'Создано (лок)':'Время заявки';
+          hasAddress=page.heads.some(h=>/^адрес/i.test(h));
+          metaTotal=page.total||0;
+          if(!hasPartner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
+          if(!hasDate)throw Error('CRM не показывает дату заявки');
+          if(!hasAddress)throw Error('CRM не показывает адрес заявки');
+        }
+        let older=0,dated=0,newer=0;
+        for(const row of page.rows){
+          if(!row.id||seen.has(row.id))continue;
+          seen.add(row.id);scanned++;
+          const d=dhAdsDateParts(page.dates.createdLocal?row.createdLocal:row.created);
+          if(!d){undated++;continue;}
+          dated++;
+          if(d.epoch>lastEpoch+60e3)sortingDesc=false;
+          lastEpoch=d.epoch;
+          if(d.ym<ym){older++;continue;}
+          if(d.ym>ym){newer++;continue;}
+          matched++;
+          if(row.partner===true){partners++;continue;}
+          if(row.partner===null){unknown++;continue;}
+          // Only confirmed «свои» by empty/non-partner column П.
+          if(row.partner===false)orders.push({
+            id:String(row.id),address:String(row.address||'').slice(0,240),
+            city:String(row.city||'').slice(0,80),
+            date:String(page.dates.createdLocal?row.createdLocal:row.created).slice(0,48),
+            status:String(row.status||'').slice(0,80)
+          });
+        }
+        if(older>0&&older===dated&&newer===0&&sortingDesc)olderStreak++;
+        else olderStreak=0;
+        // Only stop early after confirming descending chronological order across
+        // all encountered pages. Continue another fully older page for certainty.
+        if(olderStreak>=2) {finished=true;break;}
+        if(metaTotal && seen.size>=metaTotal){finished=true;break;}
+        if(pageNo===maxPages){partial=true;finished=true;break;}
+      }
+    }
+    const branch=await dhMapBranchCity();
+    // Do not guess whether a record is ours if the CRM partner flag is unknown.
+    for(const order of orders)if(!order.city)order.city=branch.city||'';
+    const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
+      own:orders.length,partners,unknown,undated,matched,scanned,pages,partial,
+      checkedAt:Date.now()};
+    dhAdsMapCache.set(ck,{at:Date.now(),result});
+    return result;
+  })().finally(()=>dhAdsMapTask.delete(ck));
+  dhAdsMapTask.set(ck,task);
+  return task;
+}
+browser.runtime.onMessage.addListener(m=>{
+  if(!m||m.dhAdsMap!=='orders')return;
+  return dhAdsMapOrders(m.offset).catch(e=>({ok:false,err:String(e&&e.message||e)}));
 });
