@@ -7,6 +7,47 @@ if (window !== window.top) { let p = false; try { p = window.parent.location.hos
 const BASE = location.origin;
 const CITY_REPORT = BASE + '/admin/domain/report-city-complex/index?city=3';
 let ROOT = null, view = null;
+let dhDashAnimation = null, dhDashClosing = false, dhDashOrigin = '50% 50%';
+function dhDashAnchor(trigger) {
+  if(!ROOT || !trigger)return '50% 50%';
+  let p=null;
+  if(typeof trigger.getBoundingClientRect==='function'){
+    const r=trigger.getBoundingClientRect();
+    if(r.width>0 && r.height>0)p={x:r.left+r.width/2,y:r.top+r.height/2};
+  }else if(Number.isFinite(trigger.x)&&Number.isFinite(trigger.y)){
+    p={x:trigger.x,y:trigger.y};
+  }
+  if(!p)return '50% 50%';
+  const bounds=ROOT.getBoundingClientRect();
+  return (p.x-bounds.left).toFixed(1)+'px '+(p.y-bounds.top).toFixed(1)+'px';
+}
+function dhDashMotion(reverse, done) {
+  if(dhDashAnimation){
+    dhDashAnimation.onfinish=null;
+    dhDashAnimation.oncancel=null;
+    dhDashAnimation.cancel();
+    dhDashAnimation=null;
+  }
+  if(!ROOT || typeof dhGenie!=='function'){
+    if(typeof done==='function')done();
+    return;
+  }
+  const motion=dhGenie(ROOT,reverse,dhDashOrigin);
+  dhDashAnimation=motion;
+  motion.onfinish=()=>{
+    if(dhDashAnimation!==motion)return;
+    motion.cancel();dhDashAnimation=null;
+    if(typeof done==='function')done();
+  };
+}
+function dhDashTabMotion(){
+  if(!view||typeof view.animate!=='function')return;
+  if(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  view.animate([
+    {opacity:.55,transform:'translate3d(0,8px,0)'},
+    {opacity:1,transform:'translate3d(0,0,0)'}
+  ],{duration:250,easing:'cubic-bezier(.18,.84,.24,1)'});
+}
 const $ = (s) => ROOT.querySelector(s);
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
@@ -177,19 +218,73 @@ async function fetchDoc(url) {
   try { return new DOMParser().parseFromString(await pending, 'text/html'); }
   finally { if (DOC_REQUESTS.get(url) === pending) DOC_REQUESTS.delete(url); }
 }
+// An optional report marker is only trusted if the report explicitly exposes
+// partner status. Do not infer this from whether the order is closed.
+function dhAdsReportPartner(cell) {
+  if(!cell)return null;
+  const checkbox=cell.querySelector('input[type="checkbox"],[role="checkbox"]');
+  if(checkbox) {
+    const aria=checkbox.getAttribute('aria-checked');
+    if(aria==='true')return true;
+    if(aria==='false')return false;
+    if(checkbox.matches('input[type="checkbox"]'))
+      return !!(checkbox.checked||checkbox.hasAttribute('checked'));
+  }
+  const value=String(cell.getAttribute('data-value')||
+    cell.getAttribute('data-checked')||'').trim();
+  if(/^(1|true|yes)$/i.test(value))return true;
+  if(/^(0|false|no)$/i.test(value))return false;
+  const t=String(cell.textContent||'').trim().toLowerCase();
+  if(/^(✓|✔|☑|✅|1|да|партнер|партнёр)$/i.test(t))return true;
+  if(/^(—|–|-|0|нет|☐|□)$/i.test(t))return false;
+  if(!t&&!cell.querySelector('svg,img,i,input,button,a,[role],[title]'))return false;
+  return null;
+}
+// Preserve geography metadata from the CRM report when the report really
+// exposes it. Never infer own/partner from an absent or unknown flag.
+function reportPartnerFlag(cell) {
+  if (!cell) return null;
+  const check = cell.querySelector('input[type="checkbox"], [role="checkbox"]');
+  if (check) {
+    if (check.matches('input[type="checkbox"]')) return !!(check.checked || check.hasAttribute('checked'));
+    return check.getAttribute('aria-checked') === 'true' ? true : check.getAttribute('aria-checked') === 'false' ? false : null;
+  }
+  const value = cell.getAttribute('data-value') ?? cell.getAttribute('data-checked') ?? cell.getAttribute('aria-checked');
+  if (/^(1|true|yes)$/i.test(String(value))) return true;
+  if (/^(0|false|no)$/i.test(String(value))) return false;
+  const label = (cell.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (/^(✓|✔|☑|✅|п|партн[её]р(?:ская)?|да|yes|true|1)$/i.test(label)) return true;
+  if (/^(—|–|-|нет|no|false|0|□|☐)$/.test(label)) return false;
+  const cls = [...cell.querySelectorAll('i,span,svg,use')].map(e => typeof e.className === 'string' ? e.className : e.className?.baseVal || '').join(' ').toLowerCase();
+  if (/(?:fa|glyphicon|bi|icon)[-_ ](?:check|ok|tick)|check[-_ ]?(?:square|circle|mark)/.test(cls)) return true;
+  if (/(?:fa|glyphicon|bi|icon)[-_ ](?:times|remove|close|ban)|square[-_]?empty|unchecked/.test(cls)) return false;
+  if (!label && !cell.querySelector('svg,img,i,input,button,a,[role],[title]')) return false;
+  return null;
+}
+function reportRequestRows(t) {
+  if (!t) return [];
+  const iM = col(t, /^мастер(\s|$)/i), iN = col(t, /^чистыми/i), iId = col(t, /^(id|№|номер)/i),
+    iAddr = col(t, /^адрес/i), iCity = col(t, /^город$/i), iPartner = col(t, /^(п|p)$/i);
+  return [...t.el.querySelectorAll('tbody tr')].map(tr => {
+    const cells = [...tr.cells], text = i => i >= 0 && cells[i] ? cellText(cells[i]) : '';
+    return { id: (text(iId >= 0 ? iId : 0) || '').replace(/\D/g, ''),
+      master: text(iM), net: parseNum(text(iN)),
+      address: text(iAddr), city: text(iCity),
+      partner: iPartner >= 0 ? reportPartnerFlag(cells[iPartner]) : null };
+  }).filter(r => r.id);
+}
 // все страницы списка заявок (Чистыми 0 = отказ)
 async function allRequestRows(doc, url, want, known) {
   const t0 = findTables(doc).reqs;
   if (!t0) return null;
-  const iM = col(t0, /^мастер(\s|$)/i), iN = col(t0, /^чистыми/i), iId = col(t0, /^id/i);
-  const take = (t) => t.rows.map((r) => ({ id: (r[iId >= 0 ? iId : 0] || '').replace(/\D/g, ''), master: r[iM] || '', net: parseNum(r[iN]) }));
+  const take = reportRequestRows;
   let rows = take(t0);
   const merged = new Map((known || []).map((r) => [r.id, r]));
   try {
     const summary = (doc.body.textContent.replace(/\s+/g, ' ').match(/Показаны записи\s*1\s*-\s*(\d+)\s*из\s*([\d\s]+)/i) || []);
     const perPage = +(summary[1] || t0.rows.length), total = +String(summary[2] || '0').replace(/\D/g, '');
     rows.forEach((r) => r.id && merged.set(r.id, r));
-    if (known && known.length && merged.size === total) {      // всё уже есть в памяти — страницы не листаем
+    if (known && known.length && merged.size === total && known.every(r=>Object.prototype.hasOwnProperty.call(r,'address')&&Object.prototype.hasOwnProperty.call(r,'partner'))) {      // актуальные строки с метаданными
       const out = [...merged.values()]; out.total = total; out.partial = false; out.fromMemory = true; return out;
     }
     if (merged.size > total) merged.clear();                       // память устарела — собираем заново
@@ -237,8 +332,7 @@ async function pagesInFrame(f, want) {
   const reqT = () => { try { return findTables(live()).reqs; } catch (e) { return null; } };
   const t0 = reqT();
   if (!t0) return null;
-  const iM = col(t0, /^мастер(\s|$)/i), iN = col(t0, /^чистыми/i), iId = col(t0, /^id/i);
-  const take = (t) => t.rows.map((r) => ({ id: (r[iId >= 0 ? iId : 0] || '').replace(/\D/g, ''), master: r[iM] || '', net: parseNum(r[iN]) }));
+  const take = reportRequestRows;
   const firstId = () => { try { const tb = [...live().querySelectorAll('table')].find((x) => { const h = x.querySelector('thead'); return h && /Мастер/.test(h.textContent) && /Чистыми/.test(h.textContent); }); const td = tb && tb.querySelector('tbody tr td'); return td ? td.textContent.trim() : ''; } catch (e) { return ''; } };
   const pager = () => {
     const tb = reqT(); if (!tb) return null;
@@ -361,7 +455,7 @@ async function loadPeriodFast(range) {
   const base = doc.createElement('base'); base.href = url; doc.head.prepend(base);
   return { doc, url, frame: null };
 }
-async function loadAllRaw(range, needReqs = true, onSummary) {
+async function loadAllRaw(range, needReqs = true, onSummary, freshGeo = false) {
   const key = rkey(range);
   const old = await memGet(key);
   let lp = await loadPeriodFast(range);
@@ -373,8 +467,8 @@ async function loadAllRaw(range, needReqs = true, onSummary) {
   if (onSummary) onSummary({ t, reqRows: null, at: Date.now() });
   let reqRows = null;
   if (needReqs) {
-    reqRows = await allRequestRows(doc, url, want, old && old.reqRows).catch(() => null);
-    if (!reqRows || reqRows.partial) {
+    reqRows = await allRequestRows(doc, url, want, !freshGeo && old && old.reqRows).catch(() => null);
+    if ((!reqRows || reqRows.partial) && !freshGeo) {
       let slow = null;
       try { if (!frame) { const lf = await loadPeriod(range, true); frame = lf.frame; } slow = await pagesInFrame(frame, want); } catch (e) { slow = null; }
       if (slow && (!reqRows || slow.length > reqRows.length)) reqRows = slow;
@@ -1158,10 +1252,180 @@ function adSection(name, src, opts) {
     ${chart}
     ${opts.donut ? `<div class="row2"><div class="card"><div class="ch"><div class="ct">Доли</div></div><div id="${id}-d"></div></div><div>${groupHTML}</div></div>` : groupHTML}`;
 }
+// Diagnostic bridge to the already-existing monthly report reader. The
+// embedded map asks its CRM parent for historical order metadata. This uses
+// the same user-authorised monthly report as the analytics tab; if the report
+// does NOT contain both address and partner columns, we refuse to infer them.
+// Read-only per-order detail fallback. The report may list historical IDs
+// without addresses, while the normal CRM queue is intentionally limited.
+// A record is mapped only if the CRM explicitly identifies it as NOT partner.
+function dhHistoryField(doc, re) {
+  const fields=[...doc.querySelectorAll('input[name],textarea[name],select[name]')];
+  const match=fields.find(el=>re.test(el.getAttribute('name')||''));
+  if(!match)return null;
+  if(match.matches('input[type="checkbox"],input[type="radio"]'))
+    return {value:!!(match.checked||match.hasAttribute('checked')),kind:'boolean'};
+  if(match.tagName==='SELECT') {
+    const selected=[...match.options].find(o=>o.selected||o.hasAttribute('selected'));
+    return {value:String(selected?.value??match.value??'').trim(),kind:'select'};
+  }
+  return {value:String(match.getAttribute('value')??match.value??'').trim(),kind:'text'};
+}
+function dhHistoryPartnerFromDetail(doc) {
+  const partner=dhHistoryField(doc,/^CustomerRequest\[(?:partner_id|partnerId|is_partner|isPartner|partner)\]$/i);
+  if(partner){
+    const v=partner.value;
+    if(partner.kind==='boolean')return v;
+    if(/^(?:0|false|нет|no)$/i.test(v))return false;
+    if(/^(?:1|true|да|yes)$/i.test(v))return true;
+    // partner_id is an FK: empty means not assigned; any numeric ID means partner.
+    if(/\[(?:partner_id|partnerId)\]/i.test(String([...doc.querySelectorAll('[name]')].find(x => /^CustomerRequest\[(?:partner_id|partnerId)\]$/i.test(x.name||''))?.name||''))) {
+      if(!v)return false;
+      if(/^\d+$/.test(v))return Number(v)>0;
+    }
+  }
+  const own=dhHistoryField(doc,/^CustomerRequest\[(?:is_own|isOwn|own)\]$/i);
+  if(own){
+    const v=own.value;
+    if(own.kind==='boolean')return !v;
+    if(/^(?:0|false|нет|no)$/i.test(v))return true;
+    if(/^(?:1|true|да|yes)$/i.test(v))return false;
+  }
+  return null;
+}
+function dhHistoryAddressFromDetail(doc) {
+  const exact=dhHistoryField(doc,/^CustomerRequest\[(?:address|address_text|client_address|full_address|addr)\]$/i);
+  if(exact&&typeof exact.value==='string'&&exact.value.length>4)return exact.value;
+  // Read labels only when an actual field is explicitly labelled «Адрес».
+  for(const label of doc.querySelectorAll('label[for]')) {
+    if(!/^адрес(?:\s+(?:клиента|заявки|объекта))?\s*:?$/i.test(label.textContent.trim()))continue;
+    const el=doc.getElementById(label.getAttribute('for'));
+    if(el?.matches('input,textarea')&&String(el.value||'').trim().length>4)return el.value;
+  }
+  return '';
+}
+async function dhHistoryEnrichRows(rows,max=250) {
+  const pending=rows.filter(r=>r.id&&(!r.address||r.partner===null)).slice(0,max);
+  let position=0,detailChecked=0,detailOwn=0,detailUnknown=0,detailNoAddress=0,detailErrors=0;
+  const deadline=Date.now()+38000;
+  await Promise.all(Array.from({length:Math.min(5,pending.length)},async()=>{
+    while(position<pending.length&&Date.now()<deadline){
+      const row=pending[position++];
+      try {
+        const doc=await fetchDoc(BASE+'/admin/domain/customer-request/update?id='+encodeURIComponent(row.id));
+        if(!doc||!/CustomerRequest\[|Заявк/i.test(doc.body?.textContent||'')&&!doc.querySelector('[name^="CustomerRequest["]')) {
+          detailErrors++;continue;
+        }
+        detailChecked++;
+        if(row.partner===null){
+          const partner=dhHistoryPartnerFromDetail(doc);
+          if(partner!==null)row.partner=partner;
+        }
+        if(!row.address)row.address=dhHistoryAddressFromDetail(doc);
+        if(row.partner===false)detailOwn++;
+        if(row.partner===null)detailUnknown++;
+        if(row.partner===false&&!row.address)detailNoAddress++;
+      }catch(_){detailErrors++;}
+    }
+  }));
+  return {detailChecked,detailOwn,detailUnknown,detailNoAddress,detailErrors,detailLimited:pending.length<rows.filter(r=>r.id&&(!r.address||r.partner===null)).length||position<pending.length};
+}
+let dhAdsHistoryProbeTask=new Map();
+async function dhAdsInspectHistory(offset) {
+  if(offset!==0&&offset!==-1)throw Error('Недопустимый месяц');
+  if(dhAdsHistoryProbeTask.has(offset))return dhAdsHistoryProbeTask.get(offset);
+  const task=(async()=>{
+    const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
+      range=[date,new Date(date.getFullYear(),date.getMonth()+1,0)];
+    const source=await loadAllRaw(range,true,null,true);
+    const t=source?.t?.reqs,rows=source?.reqRows||[];
+    const heads=(t?.heads||[]).map(x=>String(x||'').trim().slice(0,90));
+    const hasAddress=heads.some(x=>/^адрес/i.test(x));
+    const hasPartner=heads.some(x=>/^(п|p)$/i.test(x));
+    const valid=rows.filter(r=>/^\d{5,}$/.test(String(r.id||'')));
+    // Some reports expose only ID / master / amount. Resolve missing
+    // location/partner from the CRM order detail, not the limited live queue.
+    const details=await dhHistoryEnrichRows(valid);
+    const verifiedOwn=valid.filter(r=>r.partner===false&&String(r.address||'').trim());
+    const effectiveAddress=hasAddress||verifiedOwn.length>0;
+    const effectivePartner=hasPartner||valid.some(r=>r.partner!==null);
+    const complete=rows.partial===false&&Number(rows.total)>0&&valid.length>=Number(rows.total);
+    const ownRows=effectiveAddress&&effectivePartner?valid.filter(r=>r.partner===false&&String(r.address||'').trim())
+      .map(r=>({id:String(r.id),address:String(r.address).slice(0,240),
+        city:String(r.city||'').slice(0,80),date:'Отчёт CRM за месяц',status:''})).slice(0,2000):[];
+    return {
+      ok:true,source:'CRM: отчёт по городу за выбранный месяц',
+      rows:valid.length,declaredTotal:Number(rows.total)||null,partial:!complete||details.detailLimited,
+      hasAddress:effectiveAddress,hasPartner:effectivePartner,hasId:heads.some(x=>/^(?:id|№)/i.test(x)),
+      details,
+      confirmedOwnAddresses:ownRows.length,
+      unclassified:valid.filter(r=>r.partner===null).length,
+      heads:heads.slice(0,24),orders:ownRows
+    };
+  })().finally(()=>{dhAdsHistoryProbeTask.delete(offset);});
+  dhAdsHistoryProbeTask.set(offset,task);
+  return task;
+}
+// Prefer Firefox extension messaging: independent from moz-extension origin
+// serialization and the host page's postMessage/CSP behavior.
+browser.runtime.onMessage.addListener(msg=>{
+  if(!msg||msg.dhAdsHistoryBridge!=='inspect')return;
+  return dhAdsInspectHistory(Number(msg.offset))
+    .catch(e=>({ok:false,error:String(e?.message||e).slice(0,180)}));
+});
+// Backward-compatible fallback for old embedded map builds.
+window.addEventListener('message',async event=>{
+  const msg=event.data;
+  if(!msg||msg.dhAdsHistoryProbe!=='inspect')return;
+  const iframe=view?.querySelector('iframe.dh-ads-geo-frame');
+  if(!iframe||event.source!==iframe.contentWindow)return;
+  const expected=new URL(browser.runtime.getURL('ads-map.html'));
+  if(event.origin!==expected.origin&&event.origin!=='null')return;
+  const offset=Number(msg.offset);
+  if(offset!==0&&offset!==-1)return;
+  const result=await dhAdsInspectHistory(offset)
+    .catch(e=>({ok:false,error:String(e?.message||e).slice(0,180)}));
+  try{iframe.contentWindow.postMessage({dhAdsHistoryProbe:'result',offset,
+    period:msg.period,requestId:msg.requestId,...result},'*');}catch(_){}
+});
+// География обращений — в самом низу вкладки «Реклама».
+function adGeoSection() {
+  // Optional cross-check against the *same* CRM «Отчёт по РК» displayed above.
+  // Never substitute the report total for actual geolocated lead records.
+  const countFromReport=raw=>{
+    if(!raw||raw.partial)return null;
+    const A=adAnalyze(raw);
+    if(!A)return null;
+    const candidates=A.metrics.filter(m=>/^(?:свои|свои заявки|наши|наши заявки|собственные заявки)$/i.test(String(m.h).trim()));
+    if(!candidates.length && raw.dated && A.heads.some(h=>/^Название кампании$/i.test(h))) {
+      const requestMetric=A.metrics.find(m=>/^Заявок$/i.test(m.h));
+      const total=requestMetric?A.totals[requestMetric.h]:null;
+      return Number.isInteger(total)&&total>=0?total:null;
+    }
+    const found=candidates.length===1?Number(A.totals[candidates[0].h]):NaN;
+    return Number.isInteger(found)&&found>=0?found:null;
+  };
+  const expectedCurrent=ADS?.rk?.cur?countFromReport(ADS.rk.cur):null;
+  const expectedPrevious=ADS?.rk?.prev?countFromReport(ADS.rk.prev):null;
+  const url=new URL(browser.runtime.getURL('ads-map.html'));
+  if(expectedCurrent!==null)url.searchParams.set('rkCurrent',String(expectedCurrent));
+  if(expectedPrevious!==null)url.searchParams.set('rkPrevious',String(expectedPrevious));
+  const src=url.href;
+  return `<h2 class="sec">Карта своей рекламы · география заявок</h2>
+    <div class="card dh-ads-geo-card">
+      <iframe class="dh-ads-geo-frame" title="Карта заявок из своей рекламы за текущий и прошлый месяц"
+        src="${esc(src)}" loading="lazy"></iframe>
+      <div class="muted" style="font-size:11px;margin-top:8px">
+        Источник: CRM, заявки с признаком «своя» (без отметки партнёра в колонке «П») по времени поступления заявки (если оно отсутствует — по дате создания).
+        Плотность обращений не равна конверсии без данных о числе разнесённых листовок по районам.
+      </div>
+    </div>`;
+}
 function renderAds() {
-  if (!ADS) { view.innerHTML = ADS_ERR ? `<div class="err">${esc(ADS_ERR)}</div>` : `<div class="loading"><div class="spin"></div>Собираю «Реклама» и «Отчет по РК» за ${ADS_PER === 'week' ? 'эту и прошлую неделю' : 'этот и прошлый месяц'}…</div>`; return; }
+  if (!ADS) { view.innerHTML = (ADS_ERR ? `<div class="err">${esc(ADS_ERR)}</div>` : `<div class="loading"><div class="spin"></div>Собираю «Реклама» и «Отчет по РК» за ${ADS_PER === 'week' ? 'эту и прошлую неделю' : 'этот и прошлый месяц'}…</div>`) + adGeoSection(); return; }
   view.innerHTML = adSection('Реклама: выдано и разнесено', ADS.ad, { id: 'ad' }) +
-    adSection('Отчёт по РК: заявки от рекламных кампаний', ADS.rk, { id: 'rk', donut: true, sortRe: /сво|наш/i });
+    adSection('Отчёт по РК: заявки от рекламных кампаний', ADS.rk, { id: 'rk', donut: true, sortRe: /сво|наш/i }) +
+    adGeoSection();
   requestAnimationFrame(() => requestAnimationFrame(() => view.querySelectorAll('.tb').forEach((x) => x.classList.add('on'))));
 }
 
@@ -1385,9 +1649,20 @@ async function load(force) {
   }
 }
 
-function open(mode) {
+function open(mode, trigger) {
   mode = mode || 'an';
-  if (document.getElementById('mnc-dash')) { if (MODE !== mode) { MODE = mode; setMode(); safeLoad(); } return; }
+  if (ROOT) {
+    if(dhDashClosing){
+      dhDashClosing=false;
+      dhDashOrigin=dhDashAnchor(trigger);
+      dhDashMotion(false);
+      document.addEventListener('keydown',onKey);
+    }
+    if(MODE!==mode){
+      MODE=mode;setMode();safeLoad();dhDashTabMotion();
+    }
+    return;
+  }
   MODE = mode;
   ROOT = document.createElement('div'); ROOT.id = 'mnc-dash';
   ROOT.innerHTML = `<div class="top">
@@ -1404,8 +1679,9 @@ function open(mode) {
   if (!document.getElementById('mnc-tip')) { const tp = document.createElement('div'); tp.id = 'mnc-tip'; document.body.appendChild(tp); }
   view = $('#view');
   setMode();
-  ROOT.getBoundingClientRect();
-  requestAnimationFrame(() => requestAnimationFrame(() => ROOT.classList.add('on')));
+  ROOT.classList.add('on');
+  dhDashOrigin=dhDashAnchor(trigger);
+  dhDashMotion(false);
   ROOT.querySelectorAll('#period button').forEach((b) => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); PERIOD = b.dataset.p; ROOT.querySelectorAll('#period button').forEach((x) => x.classList.toggle('on', x === b)); safeLoad(); });
   $('#reload').onclick = () => { if (MODE === 'zp') { SALARY = null; SALARY_ERR = ''; TURN_RANK = null; } safeLoad(true); };
   $('#wide').onclick = () => { ROOT.classList.toggle('wide'); setTimeout(() => { if (MODE === 'zp') renderSalary(); else if (MODE === 'ad') renderAds(); else if (MODE === 'rt') renderRating(); else if (STATE) render(); }, 420); };
@@ -1444,12 +1720,16 @@ function showErr(e) {
 }
 function onKey(e) { if (e.key === 'Escape') close(); }
 function close() {
-  if (!ROOT) return;
-  const r = ROOT; r.classList.remove('on'); document.removeEventListener('keydown', onKey);
-  const tp = document.getElementById('mnc-tip'); if (tp) tp.style.opacity = 0;
+  if(!ROOT||dhDashClosing)return;
+  const r=ROOT;dhDashClosing=true;
+  document.removeEventListener('keydown',onKey);
+  const tp=document.getElementById('mnc-tip');if(tp)tp.style.opacity=0;
   loadSeq++;
-  if (!refreshing) { abortFrames(); INFLIGHT.clear(); }
-  setTimeout(() => r.remove(), 450); ROOT = null;
+  if(!refreshing){abortFrames();INFLIGHT.clear();}
+  dhDashMotion(true,()=>{
+    if(ROOT!==r||!dhDashClosing)return;
+    r.remove();ROOT=null;view=null;dhDashClosing=false;
+  });
 }
 let refreshing = false;
 async function refreshAll() {
@@ -1574,5 +1854,5 @@ async function masterStat(a) {
       `Место среди мастеров: ${place} из ${all.length}` };
   } catch (e) { return { err: e.message }; }
 }
-window.__mncDash = { masterStat, dayTurn, todayMasterReport, tgText, refreshAll, open, close, toggle: (mode) => { mode = mode || 'an'; if (document.getElementById('mnc-dash') && MODE === mode) close(); else open(mode); } };
+window.__mncDash = { masterStat, dayTurn, todayMasterReport, tgText, refreshAll, open, close, toggle: (mode, trigger) => { mode = mode || 'an'; if (ROOT && !dhDashClosing && MODE === mode) close(); else open(mode, trigger); } };
 })();

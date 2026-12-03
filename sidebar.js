@@ -28,9 +28,30 @@ function applyZoom() {
 applyZoom();
 document.querySelectorAll('[data-z]').forEach((b) => b.onclick = () => { zoom += b.dataset.z === '+' ? 0.05 : -0.05; applyZoom(); });
 document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => {
-  try { crm.contentWindow.postMessage({ dirHelper: 'toggle', mode: b.dataset.mode }, BASE); } catch (e) {}
+  try {
+    const rect=b.getBoundingClientRect(),iframe=crm.getBoundingClientRect();
+    const scale=zoom||1;
+    const anchor={
+      x:(rect.left+rect.width/2-iframe.left)/scale,
+      y:(rect.top+rect.height/2-iframe.top)/scale
+    };
+    crm.contentWindow.postMessage({dirHelper:'toggle',mode:b.dataset.mode,anchor},BASE);
+  }catch(e){}
 });
 const goList = document.querySelector('[data-go="list"]'); if (goList) goList.onclick = () => { crm.src = BASE + '/admin/domain/customer-request/index'; };
+const mapButton = document.getElementById('mapbtn');
+mapButton.onclick = () => {
+  if(location.hash === '#ov'){
+    // The mini-CRM is inside an iframe on ordinary websites. Let the top
+    // window animate a full-sized map from the real button in this iframe.
+    const r=mapButton.getBoundingClientRect();
+    parent.postMessage({dhMapOverlay:'toggle',anchor:{
+      x:r.left+r.width/2,y:r.top+r.height/2
+    }}, '*');
+  }else if(typeof window.__dhMapOverlay === 'function'){
+    window.__dhMapOverlay(mapButton);
+  }else toast('Карта недоступна: переоткрой DIR HELPER');
+};
 document.getElementById('tab').onclick = () => {
   let url = BASE + '/admin/domain/customer-request/index';
   try { url = crm.contentWindow.location.href; } catch (e) {}

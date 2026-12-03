@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Карта заявок — DIR HELPER</title>
+<link rel="stylesheet" href="map.css">
+</head><body>
+<header class="top">
+  <div class="brand"><div class="mark">DIR</div><div><h1>Карта заявок</h1><p>Автоматические метки по адресам CRM · без API-ключа</p></div></div>
+  <div class="toolbar">
+    <label class="auto"><input type="checkbox" id="auto" checked> Обновлять каждые 3 мин</label>
+    <button id="fit" title="Показать все отмеченные заявки">⌖ Все метки</button>
+    <button id="refresh" class="primary">↻ Обновить заявки</button>
+    <button id="diag" title="Скопировать техническую информацию без адресов и имён клиентов">ⓘ Диагностика</button>
+  </div>
+</header>
+<section class="consent" id="consentPanel">
+  <div><b>Включить автоматическое определение адресов?</b>
+    <p>Для поиска координат только адрес и город заявки передаются бесплатному сервису Photon (OpenStreetMap/komoot). Имена клиентов и телефоны не передаются. Координаты сохраняются локально, чтобы не запрашивать их повторно.</p>
+  </div>
+  <button id="enable" class="primary">Разрешить и включить</button>
+</section>
+<div class="stats"><span id="counts">Получаю заявки из CRM…</span><span id="updated"></span></div>
+<div class="notice" id="notice" role="status"></div>
+<div class="layout">
+<aside class="orders">
+  <div class="section-head"><h2>Ожидают сегодня</h2><span class="num" id="nnew">0</span></div>
+  <div id="newList" class="list"></div>
+  <div class="section-head"><h2>Мастера на заказах</h2><span class="num" id="nmaster">0</span></div>
+  <div id="masterList" class="list"></div>
+  <p class="footnote">Ближайшие мастера определяются по адресу заявки, которая у них «В пути» или «В работе», а не по GPS. «В работе СД» исключено. Расстояния по прямой, не время езды.</p>
+</aside>
+<section class="map-area">
+  <div class="map-wrap" id="mapWrap">
+    <iframe id="autoFrame" title="Карта заказов и мастеров" src="about:blank" loading="eager" referrerpolicy="no-referrer"></iframe>
+    <div id="mapMsg" class="map-msg">Нажми «Разрешить и включить», чтобы расширение само определило адреса заявок и поставило метки.</div>
+    <div class="legend"><span class="dot new"></span> Ожидает <span class="dot master"></span> Заказ мастера <span style="color:#9a5d05;font-weight:650;margin-left:10px">◉ жёлтый контур — лишь улица</span></div>
+  </div>
+  <section class="details" id="details">
+    <h3>Выбери заявку слева</h3>
+    <p>Покажу её на карте и расстояния до ближайших мастеров по адресам их текущих заказов.</p>
+  </section>
+</section>
+</div>
+<script src="map.js"></script>
+</body></html>

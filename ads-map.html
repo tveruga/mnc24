@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>География своей рекламы — DIR HELPER</title>
+<link rel="stylesheet" href="ads-map.css">
+</head><body>
+<header class="toolbar">
+ <div class="period" aria-label="Месяц"><button id="now" class="selected">Текущий месяц</button><button id="prev">Прошлый месяц</button></div>
+ <label class="heat"><input id="heat" type="checkbox" checked> Тепловая карта</label>
+ <button id="refresh" title="Повторно проверить заявки в CRM">↻ Обновить</button>
+ <button id="locate" title="Повторить поиск адресов после ошибки геокодера" hidden>↻ Повторить адреса</button>
+ <button id="history" title="Повторно загрузить все страницы архива CRM за выбранный месяц">Повторить историю</button>
+ <button id="diagToggle" title="Показать или скрыть техническую диагностику" aria-controls="audit" aria-expanded="false">Диагностика ▾</button>
+</header>
+<section class="consent" id="consent"><div><strong>Разрешить поиск адресов?</strong><p>Для постановки точек адреса заявок передаются геокодеру Photon. Имена и телефоны клиентов не передаются. Координаты сохраняются только в Firefox. Результаты карты — аналитика, не GPS.</p></div><button id="allow">Разрешить</button></section>
+<div class="status" id="status" role="status">Загружаю свои заявки…</div>
+<div class="audit" id="audit" hidden><span id="auditText">Сверяю заявки с CRM…</span><button id="copyDiag" type="button" title="Копировать технические итоги без адресов и имён клиентов">⧉ Копировать</button></div>
+<div class="stats">
+ <div><b id="total">—</b><span>Свои заявки</span></div>
+ <div><b id="located">—</b><span>На карте</span></div>
+ <div><b id="streets">—</b><span>Улиц</span></div>
+ <div><b id="month">—</b><span>Период</span></div>
+</div>
+<div class="area">
+ <div class="map" id="map">
+  <iframe id="viewer" title="География своих заявок на карте" src="about:blank" loading="eager" referrerpolicy="no-referrer"></iframe>
+  <div id="mapEmpty" class="map-empty">Загружаю карту…</div>
+  <div class="legend"><span class="dot"></span> Заявка</div>
+ </div>
+ <aside class="sidebar">
+   <h3>Где больше обращений</h3>
+   <p class="hint">Количество своих заявок по улицам за выбранный месяц. Не показатель конверсии без объёма рекламы по адресам.</p>
+   <div id="ranking" class="ranking">Загружаю…</div>
+   <div id="details" class="details">Нажми на метку, чтобы увидеть заявку и её адрес.</div>
+ </aside>
+</div>
+<footer>Данные: архив CRM · колонка «П» без партнёра · время заявки. Итог отчёта по РК сверяется отдельно. <span id="quality"></span></footer>
+<script src="ads-map.js"></script>
+</body></html>

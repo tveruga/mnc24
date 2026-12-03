@@ -944,8 +944,117 @@ function dhPartnerFlag(cell) {
   return null;
 }
 // Только метаданные столбцов и агрегаты попадают в диагностику, без адресов и телефонов клиентов.
-async function dhFetchCountPage(page) {
-  const url = 'https://mnc-lead-centre.ru/admin/domain/customer-request/index' + (page > 1 ? '?page=' + page : '');
+function dhCountPageLink(doc, rootUrl) {
+  // Yii/CRM pagination can use a named page parameter instead of 'page'.
+  // Derive it from actual links on the first list page.
+  for(const anchor of doc.querySelectorAll('.pagination a[href], a[data-page][href]')) {
+    try {
+      const u=new URL(anchor.getAttribute('href'),rootUrl);
+      const base=new URL(rootUrl);
+      if(u.origin!==base.origin||u.pathname!==base.pathname)continue;
+      for(const [key,value] of u.searchParams){
+        if(/(?:^|[-_])page$/i.test(key) && !/per[-_]?page/i.test(key) &&
+           /^\d+$/.test(value) && Number(value)>=2){
+          return {url:u.href,key};
+        }
+      }
+    }catch(_){}
+  }
+  return null;
+}
+// Read the *actual* month filter fields exposed by the CRM instead of
+// fetching its default (often restricted) /customer-request/index summary.
+// We never assume that the default 'из 37' represents the full month.
+function dhAdsMonthSearchOptions(doc,sourceUrl,ym) {
+  const match=String(ym||'').match(/^(\d{4})-(\d{2})$/);
+  if(!match)return [];
+  const yr=+match[1],mon=+match[2];
+  if(yr<2020||mon<1||mon>12)return [];
+  const first=new Date(yr,mon-1,1),last=new Date(yr,mon,0);
+  const two=x=>String(x).padStart(2,'0');
+  function fmt(date,sample) {
+    const d=two(date.getDate()),m=two(date.getMonth()+1),y=String(date.getFullYear());
+    if(/^\d{4}-\d\d-\d\d/.test(sample))return y+'-'+m+'-'+d;
+    if(/^\d{4}\.\d\d\.\d\d/.test(sample))return y+'.'+m+'.'+d;
+    if(/^\d{2}[./-]\d{2}[./-]\d{2}/.test(sample)) {
+      const delim=sample[2],year2=/^\d{2}[./-]\d{2}[./-]\d{2}(?!\d)/.test(sample);
+      return d+delim+m+delim+(year2?y.slice(2):y);
+    }
+    return d+'.'+m+'.'+y;
+  }
+  const candidates=[],seen=new Set(),base=new URL(sourceUrl);
+  // Yii GridView filter controls are sometimes rendered outside a <form>.
+  // Treat those existing named controls as a read-only GET search candidate.
+  const filterContainers=[...doc.querySelectorAll('tr.filters, .grid-view .filters, [data-pjax-container] .filter-row')];
+  const extraForms=filterContainers.map(container=>{
+    const form=doc.createElement('form');
+    form.setAttribute('method','get');form.setAttribute('action',sourceUrl);
+    for(const input of container.querySelectorAll('input[name],select[name]'))form.appendChild(input.cloneNode(true));
+    return form;
+  });
+  const forms=[...doc.querySelectorAll('form'),...extraForms].filter(f=>{ 
+    const action=f.getAttribute('action')||sourceUrl;
+    try{const u=new URL(action,sourceUrl);
+      return u.origin===base.origin&&u.pathname.startsWith('/admin/domain/customer-request/')&&
+        /^(get)?$/i.test(f.getAttribute('method')||'get');
+    }catch(_){return false;}
+  });
+  for(const form of forms) {
+    const fields=[...form.querySelectorAll('input[name], select[name]')]
+      .filter(el=>!el.disabled&&!/^(submit|button|file|password|checkbox|radio)$/i.test(el.type||''));
+    const dated=fields.map(el=>{
+      const name=String(el.name||''),label=String(el.getAttribute('placeholder')||'')+' '+String(el.id||'');
+      const value=String(el.value||'').trim();
+      const semantic=/date|time|period|range|created|calendar|время|дат|период/i.test(name+' '+label);
+      const full=/^(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})$/;
+      const range=/(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})\s*(?:-|–|—|по|to)\s*(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})/i;
+      return {el,name,value,semantic,full:full.test(value),range:range.test(value)};
+    }).filter(x=>x.semantic||x.full||x.range);
+    if(!dated.length)continue;
+    const url=new URL(form.getAttribute('action')||sourceUrl,sourceUrl);
+    // Keep existing filter choices (including selected city) and submit
+    // values using the real input names chosen by CRM.
+    for(const f of fields)if(f.name && !url.searchParams.has(f.name)){
+      const val=String(f.value||'');
+      if(val)url.searchParams.set(f.name,val);
+    }
+    let chosen=[];
+    const firstRange=dated.find(x=>x.range);
+    if(firstRange) {
+      const dates=firstRange.value.match(/(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})/g);
+      if(dates?.length===2){
+        url.searchParams.set(firstRange.name,fmt(first,dates[0])+' - '+fmt(last,dates[1]));
+        chosen=[firstRange.name];
+      }
+    }
+    if(!chosen.length){
+      let from=dated.find(x=>/(?:^|[_\[\].-])(?:date_?)?(?:from|start|begin|ot)(?:$|[_\]\-])/i.test(x.name+' '+x.el.id)||
+        /дата с|^с\s/i.test(x.el.getAttribute('placeholder')||''));
+      let to=dated.find(x=>/(?:^|[_\[\].-])(?:date_?)?(?:to|end|finish|until|po)(?:$|[_\]\-])/i.test(x.name+' '+x.el.id)||
+        /дата по|^по\s/i.test(x.el.getAttribute('placeholder')||''));
+      if((!from||!to||from===to)&&dated.length===2){
+        [from,to]=dated;
+      }
+      if(from&&to&&from!==to){
+        url.searchParams.set(from.name,fmt(first,from.value));
+        url.searchParams.set(to.name,fmt(last,to.value));
+        chosen=[from.name,to.name];
+      }
+    }
+    if(chosen.length){
+      const fingerprint=url.href;
+      if(!seen.has(fingerprint)){seen.add(fingerprint);candidates.push({url:fingerprint,fieldNames:chosen});}
+    }
+  }
+  return candidates.slice(0,5);
+}
+async function dhFetchCountPage(page, sortQuery = '', paging = null, monthHint = '') {
+  const urlObj=new URL(paging?.url||'https://mnc-lead-centre.ru/admin/domain/customer-request/index');
+  if(page>1)urlObj.searchParams.set(paging?.key||'page',String(page));
+  else if(paging?.key)urlObj.searchParams.set(paging.key,'1');
+  // Preserve native date sort for all pages. Never overwrite other filters.
+  if (/^-[a-zA-Z0-9_]+$/.test(sortQuery)) urlObj.searchParams.set('sort',sortQuery);
+  const url=urlObj.href;
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
   let response;
   try { response = await fetch(url, { credentials: 'include', cache: 'no-store', signal: controller.signal }); }
@@ -965,16 +1074,33 @@ async function dhFetchCountPage(page) {
   const h = match.heads, index = (re) => h.findIndex((x) => re.test(x));
   const iMaster = index(/^(мастер|исполнитель|сотрудник)/i), iId = index(/^(id|№|номер)/i);
   const iStatus = index(/^статус/i), iType = index(/^тип/i);
+  const iAddress = index(/^адрес/i), iCity = index(/^город$/i);
   const iCreated = index(/^(время заявки|дата.*заявк|время поступлен|создан|поступил)/i);
   const iClosed = index(/^(закрыто|дата.*закрыт|время.*закрыт|дата.*проведен)/i);
   const iAssigned = index(/^(дата|время).*(назнач|выдач|передач|отдач)|^(назнач|выдан).*(дата|время)/i);
   const iCreatedLocal = index(/^создано\s*\(лок\)|^создано\s*\(локально\)/i);
   const iPartner = index(/^(п|p)$/i);
+  // Read actual sort field from CRM markup; do not guess column names.
+  const dateTh = [...match.table.querySelectorAll('thead th')].find((th) =>
+    /^(создано\s*\(лок|создано|время заявки|дата.*заявк)/i.test(norm(th.textContent)));
+  let dateSort = '';
+  if (dateTh) {
+    for (const a of dateTh.querySelectorAll('a[href]')) {
+      try {
+        const u = new URL(a.getAttribute('href'), url);
+        const key = (u.searchParams.get('sort') || '').replace(/^-/, '');
+        if (u.origin === new URL(url).origin &&
+            u.pathname === new URL(url).pathname && /^[a-zA-Z0-9_]+$/.test(key)) {
+          dateSort = '-' + key; break;
+        }
+      } catch (_) {}
+    }
+  }
   const rows = [...match.table.querySelectorAll('tbody tr')].map((tr) => {
     const c = (i) => (i >= 0 && tr.cells[i] ? norm(tr.cells[i].textContent) : '');
     const rawId = c(iId >= 0 ? iId : 0);
     const id = (rawId.match(/\d{5,}/) || [])[0];
-    return { id, master: c(iMaster), status: c(iStatus), type: c(iType),
+    return { id, master: c(iMaster), status: c(iStatus), type: c(iType), address: c(iAddress), city: c(iCity),
       created: c(iCreated), createdLocal: c(iCreatedLocal), partner: iPartner >= 0 ? dhPartnerFlag(tr.cells[iPartner]) : null,
       closed: c(iClosed), assigned: c(iAssigned) };
   }).filter((r) => r.id);
@@ -983,7 +1109,9 @@ async function dhFetchCountPage(page) {
   const totalMatch = summary.match(/из\s*([\d\s\u00a0]+)/i);
   if (totalMatch) total = Number(totalMatch[1].replace(/\D/g, '')) || 0;
   return { rows, heads: h, dates: { created: iCreated >= 0, createdLocal: iCreatedLocal >= 0,
-    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total };
+    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total, dateSort,
+    paging: dhCountPageLink(doc,url),
+    monthSearch: monthHint ? dhAdsMonthSearchOptions(doc,url,monthHint) : [] };
 }
 async function dhTodayCounts(force = false) {
   const day = dhDayKey();
@@ -1177,12 +1305,12 @@ async function listRows(page) {
   const n = (x) => String(x || '').replace(/\s+/g, ' ').trim();
   const heads = [...table.querySelectorAll('thead tr')].map((tr) => [...tr.cells].map((c) => n(c.textContent))).sort((a, b) => b.filter(Boolean).length - a.filter(Boolean).length)[0] || [];
   const ix = (re) => heads.findIndex((h) => re.test(h));
-  const iSt = ix(/^статус$/i), iT = ix(/^время заявки|^дата и время заявки|^время$/i), iA = ix(/^адрес/i), iTp = ix(/^тип$/i), iN = ix(/имя клиента/i), iM = ix(/мастер|исполнитель|сотрудник/i);
+  const iSt = ix(/^статус$/i), iT = ix(/^время заявки|^дата и время заявки|^время$/i), iA = ix(/^адрес/i), iTp = ix(/^тип$/i), iN = ix(/имя клиента/i), iM = ix(/мастер|исполнитель|сотрудник/i), iCity = ix(/^город$/i);
   return [...table.querySelectorAll('tbody tr')].map((tr) => {
     const c = (i) => (i >= 0 && tr.cells[i] ? n(tr.cells[i].textContent) : '');
     const rowTxt = n(tr.textContent);
     const time = c(iT) || ((rowTxt.match(/\d{1,2}\.\d{1,2}\.\d{2,4}(\s+\d{1,2}:\d{2})?/) || [''])[0]);
-    return { id: (c(0).match(/\d{5,}/) || [])[0], st: c(iSt), time, addr: c(iA), type: c(iTp), client: c(iN), master: c(iM), txt: rowTxt };
+    return { id: (c(0).match(/\d{5,}/) || [])[0], st: c(iSt), time, addr: c(iA), type: c(iTp), client: c(iN), master: c(iM), city: c(iCity), txt: rowTxt };
   }).filter((r) => r.id);
 }
 // меню бота поменялось — короткое сообщение с новыми кнопками (без длинной справки), удалится само.
@@ -1674,4 +1802,383 @@ browser.runtime.onMessage.addListener(m=>{
     throw new Error('Неизвестная команда');
   };
   return run().catch(e=>({ok:false,err:e.message}));
+});
+
+
+// Город филиала — из CRM, а не поле ручной настройки карты.
+// Сначала используем колонку «Город» заявки; при её отсутствии — город в
+// таблице «Зарплата директора», как в действующей аналитике DIR HELPER.
+// Не выбираем случайный город при неоднозначных данных.
+let dhMapBranchCache=null;
+async function dhMapBranchCity() {
+  const now=Date.now();
+  if(dhMapBranchCache && now-dhMapBranchCache.at<15*60e3)return dhMapBranchCache.value;
+  const empty={city:'',source:''};
+  try {
+    const base='https://mnc-lead-centre.ru';
+    const list=await fetch(base+'/admin/domain/customer-request/index',{credentials:'include',cache:'no-store'});
+    if(!list.ok || /\/login\b/i.test(list.url))return empty;
+    const doc=new DOMParser().parseFromString(await list.text(),'text/html');
+    // Текущий выбранный город в фильтре CRM, если такой есть.
+    const options=[...doc.querySelectorAll('select')].filter(sel=>/город|city/i.test(
+      [sel.name,sel.id,sel.closest('label')?.textContent||''].join(' ')
+    )).map(sel=>sel.options[sel.selectedIndex]).filter(Boolean)
+      .map(o=>String(o.textContent||'').replace(/\s+/g,' ').trim())
+      .filter(x=>x && !/^(все|выбрать|любой|город|не выбрано)/i.test(x));
+    if(new Set(options).size===1){
+      const value={city:options[0],source:'Выбранный город в CRM'};
+      dhMapBranchCache={at:now,value};return value;
+    }
+    const a=[...doc.querySelectorAll('a[href]')].find(a=>/^зарплата\s+директора$/i.test((a.textContent||'').trim()));
+    if(!a)return empty;
+    const url=new URL(a.getAttribute('href'),base);
+    if(url.origin!==base)return empty;
+    const res=await fetch(url.href,{credentials:'include',cache:'no-store'});
+    if(!res.ok||/\/login\b/i.test(res.url))return empty;
+    const salary=new DOMParser().parseFromString(await res.text(),'text/html');
+    for(const table of salary.querySelectorAll('table')){
+      const head=[...table.querySelectorAll('thead tr')].map(tr=>[...tr.cells].map(c=>(c.textContent||'').trim().toLowerCase())).sort((a,b)=>b.length-a.length)[0]||[];
+      const iCity=head.findIndex(x=>/^город$/.test(x)), iGross=head.findIndex(x=>/общий\s+инкас/.test(x));
+      if(iCity<0||iGross<0)continue;
+      const cityRows=[...table.querySelectorAll('tbody tr')].filter(tr=>/^\d+$/.test((tr.cells[0]?.textContent||'').trim()))
+        .map(tr=>(tr.cells[iCity]?.textContent||'').trim()).filter(c=>c&&!/итого|регионал/i.test(c));
+      if(new Set(cityRows).size===1){
+        const value={city:cityRows[0],source:'CRM · Зарплата директора'};
+        dhMapBranchCache={at:now,value};return value;
+      }
+    }
+  }catch(e){ /* не подставляем выдуманный город */ }
+  dhMapBranchCache={at:now,value:empty};
+  return empty;
+}
+// Карта диспетчера: только заявки, адрес, статус и назначенный мастер.
+// Запрашивается по клику в карте; данные клиентов и телефоны не передаются.
+async function dhMapOrders() {
+  const all=[], seen=new Set(), maxPages=12;
+  let pages=0, partial=false;
+  for(let page=1; page<=maxPages; page++) {
+    let rows;
+    try { rows=await listRows(page); }
+    catch(e){ if(!pages) throw e; partial=true; break; }
+    if(!rows.length) { if(!pages) throw new Error('В CRM не обнаружен список заявок. Проверьте авторизацию.'); break; }
+    const fresh=rows.filter(r=>r.id && !seen.has(r.id));
+    if(!fresh.length) break;
+    pages++;
+    fresh.forEach(r=>{seen.add(r.id);all.push(r);});
+    if(page===maxPages && rows.length>=20) partial=true;
+  }
+  const status=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+  const waiting=s=>/^(ожидает|новая|не назначена|создана)(\s|$)/i.test(s);
+  // «В работе СД» — отдельный поток, на карте диспетчера не показываем.
+  const busy=s=>/^в (работе|пути)(\s|$)/i.test(s) && !/^в работе\s+сд(?:\s|$|[(:.,/-])/i.test(s);
+  const orders=all.filter(r=>{
+    const st=status(r.st);
+    // В ожидании — только заявки на сегодняшний день по колонке «Время заявки», не дате создания.
+    return (waiting(st) && isToday(r.time)) || (busy(st) && !!r.master);
+  }).map(r=>({
+    id:String(r.id),status:String(r.st||'').slice(0,80),
+    address:String(r.addr||'').slice(0,240),
+    master:String(r.master||'').slice(0,100),
+    type:String(r.type||'').slice(0,90),
+    time:String(r.time||'').slice(0,48),
+    city:String(r.city||'').slice(0,80),
+    kind:busy(status(r.st))?'master':'new'
+  }));
+  const unique=[...new Set(orders.map(r=>r.city.trim()).filter(Boolean))];
+  const branch=unique.length===1 ? {city:unique[0],source:'CRM · колонка Город'} : await dhMapBranchCity();
+  // Передаём каждой заявке город, установленный CRM, сохраняя собственный город строки.
+  orders.forEach(r=>{if(!r.city)r.city=branch.city||'';});
+  return {ok:true,orders,city:branch.city,citySource:branch.source,scanned:all.length,pages,partial,checkedAt:Date.now()};
+}
+browser.runtime.onMessage.addListener(m => {
+  if(!m || m.dhDispatchMap!=='orders') return;
+  return dhMapOrders().catch(e=>({ok:false,err:String(e&&e.message||e)}));
+});
+
+
+
+
+// Автокарта: Photon без CORS напрямую из фоновой части Firefox. Адреса
+// передаются геокодеру только после явного разрешения в настройках карты.
+browser.runtime.onMessage.addListener(m => {
+  if(!m || !m.dhMapGeocode) return;
+  return (async()=>{
+    const permission=await browser.storage.local.get('dhAutoMapConsent');
+    if(permission.dhAutoMapConsent!==true) return {ok:false,error:'Не дано разрешение на поиск адресов'};
+    const req=m.dhMapGeocode,endpoint=String(req.endpoint||'');
+    if(!['api','structured'].includes(endpoint))return {ok:false,error:'Недопустимый тип поиска'};
+    const opts=req.params&&typeof req.params==='object'?req.params:{};
+    const allowed=['q','city','street','housenumber','countrycode','limit','lat','lon','zoom'];
+    const query=new URLSearchParams();
+    for(const k of allowed){
+      if(opts[k]!=null){
+        const value=String(opts[k]).slice(0,280);
+        if(k==='limit'&&(+value>10||+value<1))return {ok:false,error:'Недопустимое число результатов'};
+        query.set(k,value);
+      }
+    }
+    if(query.toString().length>650)return {ok:false,error:'Слишком длинный запрос'};
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12500);
+    try{
+      const response=await fetch('https://photon.komoot.io/'+endpoint+'?'+query.toString(),
+        {method:'GET',credentials:'omit',cache:'no-store',signal:controller.signal});
+      if(!response.ok)return {ok:false,error:'Photon HTTP '+response.status};
+      const data=await response.json();
+      return {ok:true,features:(Array.isArray(data.features)?data.features:[]).slice(0,10)};
+    }catch(e){return {ok:false,error:e?.name==='AbortError'?'Photon не ответил за 12 секунд':String(e?.message||e)};}
+    finally{clearTimeout(timer);}
+  })();
+});
+
+
+// ===== Геоаналитика «Реклама»: заявки именно из нашей рекламы =====
+// Правило классификации точно такое же, как в dhTodayCounts: колонка «П»
+// должна явно обозначать отсутствие партнёра. Неопределённые не считаются
+// собственными; иначе карта искусственно завысила бы эффективность рекламы.
+// Считаем по «Создано (лок)», если столбец доступен, иначе «Время заявки».
+function dhAdsDateParts(v) {
+  const s=String(v||''),iso=s.match(/(?:^|[^\d])(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/),
+    dmy=s.match(/(?:^|[^\d])(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  const a=iso?[+iso[1],+iso[2],+iso[3],+(iso[4]||0),+(iso[5]||0)]:
+    dmy?[(+dmy[3]<100?2000 + +dmy[3]:+dmy[3]),+dmy[2],+dmy[1],+(dmy[4]||0),+(dmy[5]||0)]:null;
+  if(!a)return null;
+  const [y,m,d,h,mi]=a,checked=new Date(y,m-1,d,h,mi);
+  if(checked.getFullYear()!==y||checked.getMonth()!==m-1||checked.getDate()!==d ||
+     h>23||mi>59||y<2020)return null;
+  return {ym:y+'-'+String(m).padStart(2,'0'),epoch:checked.getTime()};
+}
+let dhAdsMapCache=new Map(),dhAdsMapTask=new Map();
+async function dhAdsMapOrders(offset) {
+  offset=Number(offset);
+  if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
+  const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
+    ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
+  const ck='scan-v5:'+ym,cached=dhAdsMapCache.get(ck);
+  if(cached&&cached.result.complete&&Date.now()-cached.at<4*60e3)return cached.result;
+  if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
+  const task=(async()=>{
+    // Previous algorithm stopped at 100 pages and assumed pages were sorted by
+    // "Создано (лок)". Real CRM can sort by another column: that silently loses
+    // most of last month's own applications. Never mark a capped scan as complete.
+    const seen=new Set(),orders=[],maxPages=600,groupSize=4,deadline=Date.now()+140000;
+    let pages=0,partial=false,unknown=0,partners=0,undated=0,matched=0,
+      scanned=0,sortingDesc=false,lastEpoch=Infinity,olderStreak=0,
+      finished=false,finishReason='',dateField='',metaTotal=0,querySort='',
+      resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0,
+      dateFallback=0,fromLocal=0,missingLocal=0,missingLocalForPeriod=0,noAddress=0,scannedWithDate=0,sourceMismatch=0,
+      filterApplied=false,filterFields=[],filterCandidates=0,filterAttempted=0,defaultTotal=0,defaultMonthly=0,filteredTotal=0;
+    let first=await dhFetchCountPage(1,'',null,ym),filterUrl='';
+    if(!first.rows.length)throw Error('CRM не вернула список заявок');
+    if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
+    if(!(first.dates.createdLocal||first.dates.created))throw Error('CRM не показывает дату заявки');
+    if(!first.heads.some(h=>/^адрес/i.test(h)))throw Error('CRM не показывает адрес заявки');
+    defaultTotal=first.total||first.rows.length;
+    defaultMonthly=first.rows.filter(r=>{
+      const d=dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal);
+      return d?.ym===ym;
+    }).length;
+    const candidates=first.monthSearch||[];
+    filterCandidates=candidates.length;
+    // The unfiltered list is often '37 total' because CRM applies a recent
+    // period or status scope by default. Try the real GET form date fields.
+    for(const cand of candidates){
+      try {
+        filterAttempted++;
+        const preview=await dhFetchCountPage(1,'',{url:cand.url});
+        if(!preview.dates.partner||!preview.dates.created||!preview.rows.length)continue;
+        const hits=preview.rows.filter(r=>{
+          const d=dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal);
+          return d?.ym===ym;
+        }).length;
+        const pageTotal=preview.total||preview.rows.length;
+        // The CRM must actually respond with a different set, and the
+        // month filter must improve coverage of the requested month.
+        if((pageTotal>defaultTotal||hits>defaultMonthly) &&
+            (hits>0||pageTotal>defaultTotal)){
+          first=preview;filterApplied=true;filterFields=cand.fieldNames||[];
+          filterUrl=cand.url;filteredTotal=pageTotal;
+          break;
+        }
+      }catch(_){ /* Try other date-range controls without guessing URL keys. */ }
+    }
+    dateField=first.dates.created?'Время заявки (резерв: Создано лок)':'Создано (лок)';
+    // Native sort may preserve/change server filters; always pass the
+    // selected list URL. Reject a sorted result that drops month coverage.
+    if(first.dateSort){
+      try{
+        const sorted=await dhFetchCountPage(1,first.dateSort,filterUrl?{url:filterUrl}:null);
+        const oldHits=first.rows.filter(r=>(dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))?.ym===ym).length;
+        const newHits=sorted.rows.filter(r=>(dhAdsDateParts(r.created)||dhAdsDateParts(r.createdLocal))?.ym===ym).length;
+        if(sorted.rows.length && sorted.dates.partner && newHits>=oldHits){
+          first=sorted;querySort=sorted.dateSort||first.dateSort;sortingDesc=true;
+        }
+      }catch(_){querySort='';sortingDesc=false;}
+    }
+    metaTotal=first.total||0;
+    const paging=first.paging|| (filterUrl?{url:filterUrl,key:'page'}:null);
+    let lastPageSize=first.rows.length;
+    const publish=()=>{
+      if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
+      browser.runtime.sendMessage({dhAdsMapProgress:{
+        period:ym,pages,scanned,own:orders.length,matched,unknown,undated,
+        fallback:dateFallback,fromLocal,missingLocal,missingLocalForPeriod,sourceMismatch,partners,noAddress,
+        filterApplied,filterCandidates,defaultTotal,filteredTotal,
+        total:metaTotal,sort:!!querySort
+      }}).catch(()=>{});
+    };
+    const process=(page,pageNo)=>{
+      pages++;
+      if(pageNo>1&&!page.rows.length){finished=true;finishReason='empty';return;}
+      if(pageNo===1)lastPageSize=page.rows.length;
+      let dated=0,older=0,newer=0,added=0;
+      for(const row of page.rows){
+        if(!row.id||seen.has(row.id))continue;
+        seen.add(row.id);added++;scanned++;
+        // Per-row fallback is essential: CRM exposes «Создано (лок)» as a
+        // column but its value can be empty in older/closed orders.
+        // Previously all such rows disappeared from the chosen month.
+        const local=dhAdsDateParts(row.createdLocal);
+        const crm=dhAdsDateParts(row.created);
+        // «Время заявки» is the customer-contact date; it is the right
+        // attribution date for advertising. Fall back to the local create date.
+        const d=crm||local;
+        const raw=crm?row.created:row.createdLocal;
+        if(!d){undated++;continue;}
+        if(crm){if(!local)missingLocal++;if(local&&crm.ym!==local.ym)sourceMismatch++;}
+        else {dateFallback++;}
+        if(local)fromLocal++;
+        scannedWithDate++;
+        dated++;
+        if(d.epoch>lastEpoch+60000)sortingConsistent=false;
+        lastEpoch=d.epoch;
+        sortObserved++;
+        if(d.ym<ym){older++;continue;}
+        if(d.ym>ym){newer++;continue;}
+        matched++;
+        if(crm&&!local)missingLocalForPeriod++;
+        if(row.partner===true){partners++;continue;}
+        if(row.partner===null){unknown++;continue;}
+        if(row.partner===false){
+          if(!String(row.address||'').trim())noAddress++;
+          orders.push({
+          id:String(row.id),address:String(row.address||'').slice(0,240),
+          city:String(row.city||'').slice(0,80),
+          date:String(raw||'').slice(0,48),
+          status:String(row.status||'').slice(0,80)
+          });
+        }
+      }
+      if(!added){duplicates++;}else duplicates=0;
+      if(dated && older===dated && newer===0 && querySort && sortingConsistent)
+        olderStreak++;
+      else olderStreak=0;
+      // Only safe when server explicitly sorted by *the same* date column
+      // and the chronological order was verified across observed records.
+      // Do not stop merely because several consecutive pages contain older
+      // dates: a CRM sort may use a different underlying timestamp. Only the
+      // actual end of pagination or the declared total can prove completion.
+      // A repeated page is NOT success; warn instead of inventing 0 results.
+      if(duplicates>=3 && !finished){
+        partial=true;finished=true;finishReason='repeated-pages';
+      }
+      if(metaTotal && seen.size>=metaTotal){
+        finished=true;finishReason='total';
+      }
+      // A short page alone does not establish that the CRM ran out of records.
+    };
+    process(first,1);publish();
+    for(let start=2;start<=maxPages&&!finished;start+=groupSize){
+      if(Date.now()>deadline){partial=true;finishReason='time-limit';break;}
+      const ids=Array.from({length:Math.min(groupSize,maxPages-start+1)},(_,i)=>start+i);
+      const results=await Promise.all(ids.map(async id=>{
+        try{return await dhFetchCountPage(id,querySort,paging);}
+        catch(e){return {err:String(e&&e.message||e)};}
+      }));
+      for(let j=0;j<results.length;j++){
+        const page=results[j],pageNo=ids[j];
+        if(page.err){partial=true;finished=true;finishReason='crm-error';break;}
+        if(!page.rows.length){
+          finished=true;finishReason='empty';
+          // If the server advertised more rows, empty intermediate page
+          // suggests filtering/pagination is inconsistent.
+          if(metaTotal&&seen.size<metaTotal)partial=true;
+          break;
+        }
+        process(page,pageNo);
+        if(pageNo===maxPages&&!finished){partial=true;finished=true;finishReason='page-limit';}
+        if(finished)break;
+      }
+      publish();
+    }
+    if(!finished && !partial){partial=true;finishReason='page-limit';}
+    const branch=await dhMapBranchCity();
+    for(const order of orders)if(!order.city)order.city=branch.city||'';
+    // Never call a tiny default CRM list an authoritative month total.
+    // The explicit month filter is needed to validate a limited source.
+    if(!filterApplied && defaultTotal<100 && offset===-1){
+      partial=true;
+      finishReason='default-list-limited';
+    }
+    const complete=!partial&&(finishReason==='empty'||finishReason==='total');
+    const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
+      own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
+      dateFallback,fromLocal,missingLocal,missingLocalForPeriod,noAddress,sourceMismatch,scannedWithDate,
+      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:5,
+      pagingKey:paging?.key||'page',pagingDetected:!!paging,
+      filterApplied,filterFields,filterCandidates,filterAttempted,defaultTotal,defaultMonthly,filteredTotal,
+      checkedAt:Date.now()};
+    // Never use a partial result as an authoritative count. Explicit force
+    // refresh can also bypass this memoized snapshot.
+    if(complete)dhAdsMapCache.set(ck,{at:Date.now(),result});
+    return result;
+  })().finally(()=>dhAdsMapTask.delete(ck));
+  dhAdsMapTask.set(ck,task);
+  return task;
+}
+browser.runtime.onMessage.addListener(m=>{
+  if(!m||m.dhAdsMap!=='orders')return;
+  return (async()=>{
+    if(![0,-1].includes(Number(m.offset)))throw Error('Недопустимый месяц');
+    const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+Number(m.offset),1);
+    const period=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
+    const result=await DHAdsHistory.collect(period,DHAdsHistory.read);
+    const branch=await dhMapBranchCity().catch(()=>({city:''}));
+    result.city=branch.city||'';
+    for(const order of result.orders)if(!order.city)order.city=result.city;
+    return result;
+  })().catch(e=>({ok:false,err:String(e&&e.message||e)}));
+});
+
+
+// Authenticated tab relay for advertising history: the map runs as a
+// moz-extension page, whereas the monthly CRM report reader is a content script.
+// Route only to the same tab's top-level CRM frame; never expose report rows
+// to arbitrary web sites or unrelated browser tabs.
+browser.runtime.onMessage.addListener((message,sender)=>{
+  if(!message||message.dhAdsHistoryBridge!=='inspect')return;
+  const url=String(sender?.url||'');
+  if(!url.startsWith(browser.runtime.getURL('ads-map.html').split('?')[0]))
+    return Promise.resolve({ok:false,error:'Запрос не из карты DIR HELPER'});
+  if(![0,-1].includes(Number(message.offset)))
+    return Promise.resolve({ok:false,error:'Недопустимый месяц'});
+  return (async()=>{
+    let tabId=sender?.tab?.id;
+    if(!tabId){
+      const tabs=await browser.tabs.query({url:'*://*.mnc-lead-centre.ru/*'});
+      const tab=tabs.find(t=>t.active)|| (tabs.length===1?tabs[0]:null);
+      tabId=tab?.id;
+    }
+    if(!tabId)return {ok:false,error:'Не найдена активная вкладка CRM для исторического отчёта'};
+    // A report may take time, but the client must never wait forever.
+    // Distinguish a timed-out report from a genuinely empty month.
+    let timer;
+    try {
+      return await Promise.race([
+        browser.tabs.sendMessage(tabId,
+          {dhAdsHistoryBridge:'inspect',offset:Number(message.offset)},
+          {frameId:0}),
+        new Promise(resolve=>{timer=setTimeout(()=>resolve({ok:false,error:'Исторический отчёт не ответил за 110 секунд. Источник CRM недоступен или слишком медленный.'}),110000);})
+      ]);
+    } finally {clearTimeout(timer); }
+  })().catch(e=>({ok:false,error:'Не удалось открыть исторический отчёт CRM: '+String(e?.message||e).slice(0,130)}));
 });

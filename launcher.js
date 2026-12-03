@@ -11,6 +11,9 @@
       if (!crm) {
         await bg.dhPartCookies(url);
         await browser.tabs.executeScript(tab.id, { file: 'genie.js' });
+        // The mini-CRM Map button asks the tab to expand the map from its
+        // actual on-screen position rather than from the toolbar corner.
+        await browser.tabs.executeScript(tab.id, { file: 'map-overlay.js' });
       }
       await browser.tabs.executeScript(tab.id, crm
         ? { code: 'window.__mncDash && window.__mncDash.toggle();' }

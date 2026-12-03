@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
-  "name": "DIR HELPER",
-  "version": "15.17",
+  "name": "DIR HELPER — ADS MAP TEST",
+  "version": "15.17.2",
   "description": "DIR HELPER — раздача заявок CRM МНЧ мастерам, аналитика отчётов и зарплата директора.",
   "browser_specific_settings": {
     "gecko": {
@@ -13,7 +13,7 @@
           "websiteContent"
         ]
       },
-      "update_url": "https://raw.githubusercontent.com/__OWNER__/dir-helper/main/updates.json"
+      "update_url": "https://raw.githubusercontent.com/tveruga/mnc24/main/updates.json"
     }
   },
   "permissions": [
@@ -27,7 +27,8 @@
     "webRequest",
     "webRequestBlocking",
     "cookies",
-    "https://api.telegram.org/*"
+    "https://api.telegram.org/*",
+    "https://photon.komoot.io/*"
   ],
   "content_scripts": [
     {
@@ -54,6 +55,8 @@
         "changelog.js",
         "charts.js",
         "dashboard.js",
+        "genie.js",
+        "map-overlay.js",
         "content.js"
       ],
       "css": [
@@ -73,7 +76,14 @@
     "theme.js",
     "icon.svg",
     "layout.css",
-    "genie.js"
+    "genie.js",
+    "map.html",
+    "map.css",
+    "map.js",
+    "map-overlay.js",
+    "ads-map.html",
+    "ads-map.js",
+    "ads-map.css"
   ],
   "options_ui": {
     "page": "options.html",
@@ -81,6 +91,7 @@
   },
   "background": {
     "scripts": [
+      "ads-history.js",
       "tg.js",
       "background.js"
     ]
