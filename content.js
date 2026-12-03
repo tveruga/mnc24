@@ -1142,7 +1142,7 @@
       else if (a === 'give') { const p = document.getElementById('mnc-ext-panel'); if (!p) return toast('Раздача работает на списке заявок и на странице заявки'); p.classList.toggle('mnc-min'); mark(); }
       else if (a === 'set') browser.runtime.sendMessage({ openOptions: true }).catch(() => {});
       else if (a === 'news') dhShowNews(document);
-      else if (a === 'map') browser.runtime.sendMessage({dhMapOpen:true}).then(r=>{if(!r||!r.ok)toast((r&&r.err)||'Не удалось открыть карту');}).catch(e=>toast(e.message));
+      else if (a === 'map') { if (typeof window.__dhMapOverlay === 'function') window.__dhMapOverlay(); else toast('Панель карты недоступна: обновите страницу CRM'); }
       else if (a === 'pcs') dhShowDevices(document);
       else if (a === 'bot') { const r = await browser.storage.local.get('tgHere'); const on = r.tgHere !== true; if (!on && !confirm('Выключить Telegram-бота на этом компьютере?\nКоманды бота, уведомления и напоминания перестанут работать, пока не включите снова.')) return; await browser.storage.local.set({ tgHere: on }); toast(on ? '🟢 Бот включён на этом компьютере' : '⚪ Бот выключен на этом компьютере'); }
       else if (a === 'upd') { b.classList.add('spin'); const r = await browser.runtime.sendMessage({ dhUpdate: true }).catch((er) => ({ text: er.message })); b.classList.remove('spin'); dhUpdToast(document, r); }
