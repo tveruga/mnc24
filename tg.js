@@ -1699,7 +1699,8 @@ async function dhMapOrders() {
   const busy=s=>/^в (работе|пути)(\s|$)/i.test(s) && !/^в работе\s+сд(?:\s|$|[(:.,/-])/i.test(s);
   const orders=all.filter(r=>{
     const st=status(r.st);
-    return (waiting(st) && !r.master) || (busy(st) && !!r.master);
+    // В ожидании — только заявки на сегодняшний день по колонке «Время заявки», не дате создания.
+    return (waiting(st) && isToday(r.time)) || (busy(st) && !!r.master);
   }).map(r=>({
     id:String(r.id),status:String(r.st||'').slice(0,80),
     address:String(r.addr||'').slice(0,240),
