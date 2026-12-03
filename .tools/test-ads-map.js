@@ -169,5 +169,84 @@ assert(ads.includes("id") || html.includes('id="copyDiag"'), 'diagnostics copy b
 assert(dash.includes('rkPrevious'), 'compare map with own count from CRM campaign report');
 assert(ads.includes('function audit()'), 'persistent scan audit displayed even after geocoding');
 
+
+{
+  // Reported live case: plain CRM index lists 37 records but its month
+  // selection is NOT set; the map must refuse to present six as complete.
+  const baseline=mk(async page=>page===1?{
+    ...makePage(Array.from({length:37},(_,i)=>({
+      id:String(700000+i),partner:i>=6&&i<9,
+      created:i<9?'10.11.2026 10:00':'02.12.2026 10:00',
+      createdLocal:'',address:'улица Ленина, '+(i+1),city:'Красноярск'
+    }))),total:37
+  }:makePage([]));
+  const result=await baseline.dhAdsMapOrders(-1);
+  assert.equal(result.own,6);
+  assert.equal(result.scanned,37);
+  assert.equal(result.defaultTotal,37);
+  assert.equal(result.complete,false,'37-row default list must NOT claim November is complete');
+  assert.equal(result.finishReason,'default-list-limited');
+}
+{
+  // A real GET form exposes the native date search inputs. No guessing
+  // hard-coded Yii names; preserve selected city if it is in the form.
+  const start=tg.indexOf('function dhAdsMonthSearchOptions(');
+  const end=tg.indexOf('async function dhFetchCountPage(',start);
+  assert(start>=0&&end>start,'native month range discovery helper missing');
+  const getMonthOptions=new Function('URL',tg.slice(start,end)+
+    '\nreturn dhAdsMonthSearchOptions;')(URL);
+  const makeInput=(name,value)=>({
+    name,value,type:'text',disabled:false,id:'',
+    getAttribute:()=>''
+  });
+  const fields=[
+    makeInput('CustomerRequestSearch[date_from]','01.12.2026'),
+    makeInput('CustomerRequestSearch[date_to]','03.12.2026'),
+    makeInput('CustomerRequestSearch[city]','Красноярск')
+  ];
+  const form={
+    getAttribute:key=>key==='action'?'/admin/domain/customer-request/index':'get',
+    querySelectorAll:()=>fields
+  };
+  const doc={querySelectorAll:()=>[form]};
+  const got=getMonthOptions(doc,'https://mnc-lead-centre.ru/admin/domain/customer-request/index','2026-11');
+  assert.equal(got.length,1);
+  const url=new URL(got[0].url);
+  assert.equal(url.searchParams.get('CustomerRequestSearch[date_from]'),'01.11.2026');
+  assert.equal(url.searchParams.get('CustomerRequestSearch[date_to]'),'30.11.2026');
+  assert.equal(url.searchParams.get('CustomerRequestSearch[city]'),'Красноярск');
+}
+{
+  // Test choosing a wider November filter from a restricted default.
+  const all=Array.from({length:140},(_,i)=>({
+    id:String(800000+i),partner:i>=126,
+    created:'12.11.2026 10:00',createdLocal:'12.11.2026 10:00',
+    address:'улица Мира, '+(i+1),city:'Красноярск',status:'Закрыта'
+  }));
+  const limited=Array.from({length:37},(_,i)=>({
+    id:String(900000+i),partner:i>=6&&i<9,
+    created:i<9?'13.11.2026 10:00':'03.12.2026 10:00',
+    createdLocal:'',address:'улица Ленина, '+i,city:'Красноярск'
+  }));
+  const fromUrl='https://mnc-lead-centre.ru/admin/domain/customer-request/index?CustomerRequestSearch%5Bdate_from%5D=01.11.2026&CustomerRequestSearch%5Bdate_to%5D=30.11.2026';
+  const strong=mk(async (page,sort,paging,month)=>{
+    if(!paging?.url){
+      return {...makePage(limited),total:37,
+        monthSearch:month?[{url:fromUrl,fieldNames:['CustomerRequestSearch[date_from]','CustomerRequestSearch[date_to]']}]:[]};
+    }
+    const rows=all.slice((page-1)*20,page*20);
+    return {...makePage(rows),total:140};
+  });
+  const r=await strong.dhAdsMapOrders(-1);
+  assert.equal(r.own,126);
+  assert.equal(r.scanned,140);
+  assert.equal(r.filterApplied,true);
+  assert.equal(r.defaultTotal,37);
+  assert.equal(r.filteredTotal,140);
+  assert.equal(r.complete,true);
+}
+assert(ads.includes('function audit()'), 'show permanent month-source audit');
+assert(ads.includes("filterCandidates"), 'safe diagnostics expose filter availability');
+
 assert(host.includes("data.mode==='ads'"), 'marketing heatmap does not impact dispatch map');
 console.log('PASS own/partner/unknown filter, current + previous month, bad dates, address data and heatmap');
