@@ -21,6 +21,7 @@ jobs:
           m=json.loads((root/'manifest.json').read_text())
           assert m['version']=='15.17', 'Preview must not bump released version'
           assert not any('geoapify.com' in p for p in m['permissions'])
+          assert 'https://photon.komoot.io/*' in m['permissions']
           assert {'map.html','map.css','map.js','map-overlay.js'} <= set(m['web_accessible_resources'])
           scripts=next(x['js'] for x in m['content_scripts'] if 'content.js' in x['js'])
           assert scripts.index('genie.js') < scripts.index('map-overlay.js') < scripts.index('content.js')
@@ -38,14 +39,19 @@ jobs:
           assert "browser.tabs.create({url:browser.runtime.getURL('map.html')})" not in (root/'sidebar.js').read_text()
           assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
-          assert 'yandex.ru/map-constructor' in html
-          assert 'dhYandexKey' not in js and 'api-maps.yandex.ru' not in js
-          assert 'dhConstructorCoords' in js
+          assert 'id="autoFrame"' in html and 'id="enable"' in html
+          assert 'dhAutoMapConsent' in js and 'dhAutoMapCache' in js
+          assert 'photon.komoot.io/api' in js
+          assert 'api-maps.yandex.ru' not in js and 'geoapify.com' not in js
+          assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
+          host=(root/'site/auto-map.js').read_text()
+          assert 'tiles.openfreemap.org/styles/liberty' in host
+          assert 'maplibregl.Marker' in host
           assert 'id="city"' not in html and "dhYandexCity" not in js
           assert "dhMapBranchCity" in (root/'tg.js').read_text()
           assert "waiting(st) && isToday(r.time)" in (root/'tg.js').read_text()
-          assert 'id="embed"' in html
-          assert 'yandex.ru/map-constructor/' in js
+          assert 'id="consentPanel"' in html
+          assert 'state.consent' in js and 'coords(' in js
           assert 'geoapify.com' not in js and 'geoapify.com' not in html
           print('Map integration validated, element IDs:',len(ids))
           PY
@@ -68,8 +74,9 @@ jobs:
           with zipfile.ZipFile(out) as z:
               assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
-              assert b'dhConstructorCoords' in z.read('map.js')
-              assert b'api-maps.yandex.ru' not in z.read('map.js')
+              assert b'dhAutoMapConsent' in z.read('map.js')
+              assert b'photon.komoot.io/api' in z.read('map.js')
+              assert b'yandex.ru/map-constructor/' not in z.read('map.js')
               print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
           PY
       - uses: actions/upload-artifact@v4
