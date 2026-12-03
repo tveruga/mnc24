@@ -54,6 +54,8 @@
         "changelog.js",
         "charts.js",
         "dashboard.js",
+        "genie.js",
+        "map-overlay.js",
         "content.js"
       ],
       "css": [
@@ -76,7 +78,8 @@
     "genie.js",
     "map.html",
     "map.css",
-    "map.js"
+    "map.js",
+    "map-overlay.js"
   ],
   "options_ui": {
     "page": "options.html",
