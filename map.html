@@ -14,10 +14,10 @@
 </header>
 <section class="config" id="config">
   <div class="form"><label>Город <input id="city" placeholder="Например, Красноярск" autocomplete="off"></label>
-  <label>API-ключ Geoapify <input type="password" id="apiKey" placeholder="Вставьте свой ключ" autocomplete="off"></label>
+  <label>API-ключ Яндекс Карт <input type="password" id="apiKey" placeholder="Вставьте свой ключ" autocomplete="off"></label>
   <button id="save" class="primary">Сохранить и показать карту</button></div>
-  <label class="consent"><input type="checkbox" id="consent"> Разрешаю передавать адреса показываемых заявок сервису Geoapify для получения координат.</label>
-  <p>Ключ можно получить на <a href="https://myprojects.geoapify.com/" target="_blank" rel="noopener noreferrer">Geoapify</a>. Он хранится только в настройках Firefox на этом компьютере, не отправляется в репозиторий. Позиции мастеров приблизительные: это <b>адрес их активной заявки, не GPS</b>. Телефоны и имена клиентов сервису не отправляются.</p>
+  <label class="consent"><input type="checkbox" id="consent"> Разрешаю использовать адреса заявок в Яндекс Картах для определения координат.</label>
+  <p>Ключ для JavaScript API 2.1 можно создать в <a href="https://yandex.ru/maps-api/console" target="_blank" rel="noopener noreferrer">кабинете разработчика Яндекса</a>. Ключ сохраняется локально в Firefox и передаётся карте, загружаемой с сайта проекта <b>tveruga.github.io</b>. Адреса отправляются Яндексу для определения координат, а имена и телефоны клиентов не передаются. Карту можно включить только после вашего согласия. <b>Местоположение мастеров — адрес их активной заявки, а не GPS.</b> В кабинете Яндекса ограничьте ключ доменом tveruga.github.io; при необходимости проверьте тарифы.</p>
 </section>
 <div class="stats"><span id="counts">Загружаю список…</span><span id="updated"></span></div>
 <div class="notice" id="notice" role="status"></div>
@@ -31,13 +31,11 @@
 </aside>
 <section class="map-area">
   <div id="scene" class="scene" tabindex="0" aria-label="Интерактивная карта">
-    <div id="tiles" class="tiles"></div>
-    <svg id="paths" class="paths" xmlns="http://www.w3.org/2000/svg"></svg>
-    <div id="pins" class="pins"></div>
-    <div id="empty" class="empty">Сохраните город и ключ Geoapify, чтобы увидеть заявки на карте.</div>
+    <iframe id="yandexFrame" title="Яндекс Карты — заявки и мастера" src="https://tveruga.github.io/mnc24/dispatch-map.html" loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <div id="empty" class="empty">Сохраните город и ключ Яндекс Карт, чтобы увидеть заявки на карте.</div>
     <div class="map-controls"><button id="zoomIn" title="Приблизить">+</button><button id="zoomOut" title="Отдалить">−</button><button id="fit" title="Показать все метки">⌖</button></div>
     <div class="map-key"><span class="dot new"></span> Новая заявка <span class="dot master"></span> Заказ мастера</div>
-    <div class="attribution">Карты © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Geoapify</a></div>
+
   </div>
   <div class="details" id="details"><b>Выбери новую заявку</b><span>Покажу ближайших мастеров по адресу их текущей заявки.</span></div>
 </section>
