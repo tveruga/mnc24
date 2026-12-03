@@ -202,6 +202,8 @@
     $('city').value=state.city;$('apiKey').value=state.key;$('consent').checked=state.consent;
     $('config').classList.toggle('open',!state.city||!state.key||!state.consent);
     if(!state.key||!state.consent)empty('Сначала введи ключ Яндекс Карт, город и разреши геокодирование.');
+    // iframe мог прислать hello, пока настройки из storage.local ещё загружались.
+    else if(state.frameHello&&!state.mapReady){empty('Яндекс Карты загружаются…');post('init',{key:state.key});}
   }
   $('save').onclick=async()=>{
     const city=n($('city').value),key=n($('apiKey').value),consent=$('consent').checked;
