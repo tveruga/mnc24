@@ -261,7 +261,7 @@ async function allRequestRows(doc, url, want, known) {
     const summary = (doc.body.textContent.replace(/\s+/g, ' ').match(/Показаны записи\s*1\s*-\s*(\d+)\s*из\s*([\d\s]+)/i) || []);
     const perPage = +(summary[1] || t0.rows.length), total = +String(summary[2] || '0').replace(/\D/g, '');
     rows.forEach((r) => r.id && merged.set(r.id, r));
-    if (known && known.length && merged.size === total) {      // всё уже есть в памяти — страницы не листаем
+    if (known && known.length && merged.size === total && known.every(r=>Object.prototype.hasOwnProperty.call(r,'address')&&Object.prototype.hasOwnProperty.call(r,'partner'))) {      // актуальные строки с метаданными
       const out = [...merged.values()]; out.total = total; out.partial = false; out.fromMemory = true; return out;
     }
     if (merged.size > total) merged.clear();                       // память устарела — собираем заново
@@ -1230,6 +1230,52 @@ function adSection(name, src, opts) {
     ${chart}
     ${opts.donut ? `<div class="row2"><div class="card"><div class="ch"><div class="ct">Доли</div></div><div id="${id}-d"></div></div><div>${groupHTML}</div></div>` : groupHTML}`;
 }
+// Diagnostic bridge to the already-existing monthly report reader. The
+// embedded map asks its CRM parent for historical order metadata. This uses
+// the same user-authorised monthly report as the analytics tab; if the report
+// does NOT contain both address and partner columns, we refuse to infer them.
+let dhAdsHistoryProbeTask=null;
+window.addEventListener('message',async event=>{
+  const msg=event.data;
+  if(!msg||msg.dhAdsHistoryProbe!=='inspect')return;
+  const iframe=view?.querySelector('iframe.dh-ads-geo-frame');
+  const extOrigin=new URL(browser.runtime.getURL('ads-map.html')).origin;
+  if(!iframe||event.source!==iframe.contentWindow||event.origin!==extOrigin)return;
+  const offset=Number(msg.offset);
+  if(offset!==0&&offset!==-1)return;
+  const requested=(new Date()).getFullYear()+'-'+(new Date()).getMonth();
+  const respond=payload=>{
+    try{iframe.contentWindow.postMessage({
+      dhAdsHistoryProbe:'result',offset,period:msg.period,
+      requestId:msg.requestId,...payload
+    },extOrigin);}catch(_){}
+  };
+  if(dhAdsHistoryProbeTask){respond({ok:false,error:'Отчёт ещё загружается'});return;}
+  const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
+    range=[date,new Date(date.getFullYear(),date.getMonth()+1,0)];
+  dhAdsHistoryProbeTask=(async()=>{
+    const source=await loadAllRaw(range,true);
+    const t=source?.t?.reqs,rows=source?.reqRows||[];
+    const heads=(t?.heads||[]).map(x=>String(x||'').trim().slice(0,90));
+    const hasAddress=heads.some(x=>/^адрес/i.test(x)),
+      hasPartner=heads.some(x=>/^(п|p)$/i.test(x));
+    const valid=rows.filter(r=>/^\d{5,}$/.test(String(r.id||'')));
+    const ownRows=hasAddress&&hasPartner?valid.filter(r=>r.partner===false&&String(r.address||'').trim())
+      .map(r=>({id:String(r.id),address:String(r.address).slice(0,240),
+        city:'',date:'Отчёт CRM за месяц',status:''})).slice(0,2000):[];
+    const meta={
+      ok:true,source:'CRM: отчёт по городу за выбранный месяц',
+      rows:valid.length,declaredTotal:Number(rows.total)||null,partial:rows.partial===true,
+      hasAddress,hasPartner,hasId:heads.some(x=>/^id|^№/i.test(x)),
+      confirmedOwnAddresses:ownRows.length,
+      unclassified:valid.filter(r=>r.partner===null).length,
+      heads:heads.slice(0,24)
+    };
+    respond({...meta,orders:ownRows});
+  })().catch(e=>respond({ok:false,error:String(e?.message||e).slice(0,180)}))
+    .finally(()=>{dhAdsHistoryProbeTask=null;});
+  await dhAdsHistoryProbeTask;
+});
 // География обращений — в самом низу вкладки «Реклама».
 function adGeoSection() {
   // Optional cross-check against the *same* CRM «Отчёт по РК» displayed above.
