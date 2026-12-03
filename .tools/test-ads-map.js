@@ -45,7 +45,7 @@ assert.deepEqual(current.orders.map(x=>x.id),['111111']);
 assert.equal(current.orders[0].status,'В работе СД','own includes all statuses including SD');
 assert.equal(current.partners,1);
 assert.equal(current.unknown,1);
-assert.equal(current.source,'Создано (лок)');
+assert.equal(current.source,'Время заявки (резерв: Создано лок)');
 const last=await instance.dhAdsMapOrders(-1);
 assert.equal(last.period,'2026-11');
 assert.deepEqual(last.orders.map(x=>x.id),['111114','111115']);
