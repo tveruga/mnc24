@@ -944,12 +944,31 @@ function dhPartnerFlag(cell) {
   return null;
 }
 // Только метаданные столбцов и агрегаты попадают в диагностику, без адресов и телефонов клиентов.
-async function dhFetchCountPage(page, sortQuery = '') {
-  const urlObj = new URL('https://mnc-lead-centre.ru/admin/domain/customer-request/index');
-  if (page > 1) urlObj.searchParams.set('page', String(page));
-  // Optional native Yii2 sort expression discovered from the CRM header.
-  if (/^-[a-zA-Z0-9_]+$/.test(sortQuery)) urlObj.searchParams.set('sort', sortQuery);
-  const url = urlObj.href;
+function dhCountPageLink(doc, rootUrl) {
+  // Yii/CRM pagination can use a named page parameter instead of 'page'.
+  // Derive it from actual links on the first list page.
+  for(const anchor of doc.querySelectorAll('.pagination a[href], a[data-page][href]')) {
+    try {
+      const u=new URL(anchor.getAttribute('href'),rootUrl);
+      const base=new URL(rootUrl);
+      if(u.origin!==base.origin||u.pathname!==base.pathname)continue;
+      for(const [key,value] of u.searchParams){
+        if(/(?:^|[-_])page$/i.test(key) && !/per[-_]?page/i.test(key) &&
+           /^\d+$/.test(value) && Number(value)>=2){
+          return {url:u.href,key};
+        }
+      }
+    }catch(_){}
+  }
+  return null;
+}
+async function dhFetchCountPage(page, sortQuery = '', paging = null) {
+  const urlObj=new URL(paging?.url||'https://mnc-lead-centre.ru/admin/domain/customer-request/index');
+  if(page>1)urlObj.searchParams.set(paging?.key||'page',String(page));
+  else if(paging?.key)urlObj.searchParams.set(paging.key,'1');
+  // Preserve native date sort for all pages. Never overwrite other filters.
+  if (/^-[a-zA-Z0-9_]+$/.test(sortQuery)) urlObj.searchParams.set('sort',sortQuery);
+  const url=urlObj.href;
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
   let response;
   try { response = await fetch(url, { credentials: 'include', cache: 'no-store', signal: controller.signal }); }
@@ -1004,7 +1023,8 @@ async function dhFetchCountPage(page, sortQuery = '') {
   const totalMatch = summary.match(/из\s*([\d\s\u00a0]+)/i);
   if (totalMatch) total = Number(totalMatch[1].replace(/\D/g, '')) || 0;
   return { rows, heads: h, dates: { created: iCreated >= 0, createdLocal: iCreatedLocal >= 0,
-    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total, dateSort };
+    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total, dateSort,
+    paging: dhCountPageLink(doc,url) };
 }
 async function dhTodayCounts(force = false) {
   const day = dhDayKey();
@@ -1846,7 +1866,7 @@ async function dhAdsMapOrders(offset) {
   if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
   const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
     ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
-  const ck='scan-v3:'+ym,cached=dhAdsMapCache.get(ck);
+  const ck='scan-v4:'+ym,cached=dhAdsMapCache.get(ck);
   if(cached&&cached.result.complete&&Date.now()-cached.at<4*60e3)return cached.result;
   if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
   const task=(async()=>{
@@ -1877,6 +1897,7 @@ async function dhAdsMapOrders(offset) {
       }catch(_){querySort='';sortingDesc=false;}
     }
     metaTotal=first.total||0;
+    const paging=first.paging||null;
     let lastPageSize=first.rows.length;
     const publish=()=>{
       if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
@@ -1951,7 +1972,7 @@ async function dhAdsMapOrders(offset) {
       if(Date.now()>deadline){partial=true;finishReason='time-limit';break;}
       const ids=Array.from({length:Math.min(groupSize,maxPages-start+1)},(_,i)=>start+i);
       const results=await Promise.all(ids.map(async id=>{
-        try{return await dhFetchCountPage(id,querySort);}
+        try{return await dhFetchCountPage(id,querySort,paging);}
         catch(e){return {err:String(e&&e.message||e)};}
       }));
       for(let j=0;j<results.length;j++){
@@ -1977,7 +1998,8 @@ async function dhAdsMapOrders(offset) {
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
       own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
       dateFallback,fromLocal,missingLocal,missingLocalForPeriod,noAddress,sourceMismatch,scannedWithDate,
-      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:3,
+      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:4,
+      pagingKey:paging?.key||'page',pagingDetected:!!paging,
       checkedAt:Date.now()};
     // Never use a partial result as an authoritative count. Explicit force
     // refresh can also bypass this memoized snapshot.
