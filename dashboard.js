@@ -218,12 +218,43 @@ async function fetchDoc(url) {
   try { return new DOMParser().parseFromString(await pending, 'text/html'); }
   finally { if (DOC_REQUESTS.get(url) === pending) DOC_REQUESTS.delete(url); }
 }
+// An optional report marker is only trusted if the report explicitly exposes
+// partner status. Do not infer this from whether the order is closed.
+function dhAdsReportPartner(cell) {
+  if(!cell)return null;
+  const checkbox=cell.querySelector('input[type="checkbox"],[role="checkbox"]');
+  if(checkbox) {
+    const aria=checkbox.getAttribute('aria-checked');
+    if(aria==='true')return true;
+    if(aria==='false')return false;
+    if(checkbox.matches('input[type="checkbox"]'))
+      return !!(checkbox.checked||checkbox.hasAttribute('checked'));
+  }
+  const value=String(cell.getAttribute('data-value')||
+    cell.getAttribute('data-checked')||'').trim();
+  if(/^(1|true|yes)$/i.test(value))return true;
+  if(/^(0|false|no)$/i.test(value))return false;
+  const t=String(cell.textContent||'').trim().toLowerCase();
+  if(/^(✓|✔|☑|✅|1|да|партнер|партнёр)$/i.test(t))return true;
+  if(/^(—|–|-|0|нет|☐|□)$/i.test(t))return false;
+  if(!t&&!cell.querySelector('svg,img,i,input,button,a,[role],[title]'))return false;
+  return null;
+}
 // все страницы списка заявок (Чистыми 0 = отказ)
 async function allRequestRows(doc, url, want, known) {
   const t0 = findTables(doc).reqs;
   if (!t0) return null;
   const iM = col(t0, /^мастер(\s|$)/i), iN = col(t0, /^чистыми/i), iId = col(t0, /^id/i);
-  const take = (t) => t.rows.map((r) => ({ id: (r[iId >= 0 ? iId : 0] || '').replace(/\D/g, ''), master: r[iM] || '', net: parseNum(r[iN]) }));
+  const take=(t)=>{
+    const addressIndex=col(t,/^адрес/i),partnerIndex=col(t,/^(п|p)$/i);
+    const trs=[...t.el.querySelectorAll('tbody tr')];
+    return t.rows.map((r,j)=>({
+      id:(r[iId>=0?iId:0]||'').replace(/\D/g,''),
+      master:r[iM]||'',net:parseNum(r[iN]),
+      address:addressIndex>=0?String(r[addressIndex]||'').slice(0,240):'',
+      partner:partnerIndex>=0?dhAdsReportPartner(trs[j]?.cells[partnerIndex]):null
+    }));
+  };
   let rows = take(t0);
   const merged = new Map((known || []).map((r) => [r.id, r]));
   try {
