@@ -24,7 +24,7 @@ assert(host.includes("'text-field':['get','label']"), 'label reads name field');
 assert(host.includes("'text-allow-overlap':true"), 'do not hide master labels');
 assert(host.includes("map.getSource('dh-points').setData"), 'native georeferenced labels');
 assert(clientMap.includes("name:r.kind==='master'?"), 'only assigned master name forwarded');
-assert(html.includes('auto-map.js?v=6'), 'host cache is busted');
+assert(html.includes('auto-map.js?v=7'), 'host cache is busted');
 
 const reduced={matchMedia:()=>({matches:false})};
 vm.runInNewContext(genie,reduced);
