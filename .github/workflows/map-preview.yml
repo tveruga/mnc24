@@ -41,8 +41,10 @@ jobs:
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
           assert 'id="autoFrame"' in html and 'id="enable"' in html
           assert 'dhAutoMapConsent' in js and 'dhAutoMapCache' in js
-          assert 'photon.komoot.io/' in js and 'photonRequest' in js and 'scoreResult' in js
+          assert 'dhMapGeocode' in js and 'photonRequest' in js and 'scoreResult' in js
+          assert 'https://photon.komoot.io/' in (root/'tg.js').read_text()
           assert 'dhAutoMapCacheV2' in js and 'setCityView' in js
+          assert 'id="diag"' in html and "scoreResult" in js
           assert 'api-maps.yandex.ru' not in js and 'geoapify.com' not in js
           assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
           host=(root/'site/auto-map.js').read_text()
@@ -89,7 +91,8 @@ jobs:
               assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
               assert b'dhAutoMapConsent' in z.read('map.js')
-              assert b'photon.komoot.io/api' in z.read('map.js')
+              assert b'dhMapGeocode' in z.read('map.js')
+              assert b'photon.komoot.io/' in z.read('tg.js')
               assert b'yandex.ru/map-constructor/' not in z.read('map.js')
               print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
           PY
