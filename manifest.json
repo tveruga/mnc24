@@ -27,7 +27,8 @@
     "webRequest",
     "webRequestBlocking",
     "cookies",
-    "https://api.telegram.org/*"
+    "https://api.telegram.org/*",
+    "https://photon.komoot.io/*"
   ],
   "content_scripts": [
     {
