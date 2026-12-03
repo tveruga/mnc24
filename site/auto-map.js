@@ -7,7 +7,7 @@
   const DEFAULT_VIEW={center:[92.872,56.012],zoom:10.65};
   const EMPTY={type:'FeatureCollection',features:[]};
   const status=document.getElementById('status');
-  let parentOrigin='',map=null,ready=false,orders=[],selected='',currentNearest=[];
+  let parentOrigin='',map=null,ready=false,orders=[],selected='',currentNearest=[],pickMode=false;
   const setStatus=t=>{status.textContent=t||'';status.classList.toggle('hidden',!t);};
   const send=(type,props={})=>{if(parentOrigin)parent.postMessage({dhAutoMap:true,type,...props},parentOrigin);};
   const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
@@ -89,6 +89,7 @@
     map.addLayer({id:'dh-centers',type:'circle',source:'dh-points',
       paint:{'circle-radius':2.5,'circle-color':'#ffffff'}});
     const pick=e=>{
+      if(pickMode)return;
       const obj=e.features&&e.features[0];
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
         send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
@@ -109,6 +110,11 @@
     map.on('load',()=>{
       addLayers();ready=true;setStatus('');send('ready');
     });
+    map.on('click',e=>{
+      if(!pickMode)return;
+      pickMode=false;map.getCanvas().style.cursor='';
+      send('picked',{lat:e.lngLat.lat,lon:e.lngLat.lng});
+    });
     map.on('error',()=>{
       if(!ready){setStatus('Сервис карты недоступен. Проверь интернет.');
         send('error',{message:'Ошибка загрузки OpenFreeMap'});}
@@ -127,6 +133,11 @@
          Math.abs(c[0])<=85&&Math.abs(c[1])<=180)
         map.jumpTo({center:[c[1],c[0]],
           zoom:Number.isFinite(z)?Math.max(5,Math.min(16,z)):DEFAULT_VIEW.zoom});
+      return;
+    }
+    if(m.type==='pick'){
+      pickMode=m.enabled===true;
+      map.getCanvas().style.cursor=pickMode?'crosshair':'';
       return;
     }
     if(m.type==='draw'){draw(m);return;}
