@@ -114,7 +114,7 @@ assert(tg.includes('dhAdsMapProgress'),'scan must publish live counts');
   const result=await old.dhAdsMapOrders(-1);
   assert.equal(result.own,126,
     'all 126 should count, not the 8 with populated Created local');
-  assert.equal(result.missingLocal,118,
+  assert.equal(result.missingLocalForPeriod,118,
     '118 rows have no Created local value but a valid customer request date');
   assert.equal(result.complete,true);
   assert(result.pages>=12);
