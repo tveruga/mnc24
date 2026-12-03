@@ -1177,12 +1177,12 @@ async function listRows(page) {
   const n = (x) => String(x || '').replace(/\s+/g, ' ').trim();
   const heads = [...table.querySelectorAll('thead tr')].map((tr) => [...tr.cells].map((c) => n(c.textContent))).sort((a, b) => b.filter(Boolean).length - a.filter(Boolean).length)[0] || [];
   const ix = (re) => heads.findIndex((h) => re.test(h));
-  const iSt = ix(/^статус$/i), iT = ix(/^время заявки|^дата и время заявки|^время$/i), iA = ix(/^адрес/i), iTp = ix(/^тип$/i), iN = ix(/имя клиента/i), iM = ix(/мастер|исполнитель|сотрудник/i);
+  const iSt = ix(/^статус$/i), iT = ix(/^время заявки|^дата и время заявки|^время$/i), iA = ix(/^адрес/i), iTp = ix(/^тип$/i), iN = ix(/имя клиента/i), iM = ix(/мастер|исполнитель|сотрудник/i), iCity = ix(/^город$/i);
   return [...table.querySelectorAll('tbody tr')].map((tr) => {
     const c = (i) => (i >= 0 && tr.cells[i] ? n(tr.cells[i].textContent) : '');
     const rowTxt = n(tr.textContent);
     const time = c(iT) || ((rowTxt.match(/\d{1,2}\.\d{1,2}\.\d{2,4}(\s+\d{1,2}:\d{2})?/) || [''])[0]);
-    return { id: (c(0).match(/\d{5,}/) || [])[0], st: c(iSt), time, addr: c(iA), type: c(iTp), client: c(iN), master: c(iM), txt: rowTxt };
+    return { id: (c(0).match(/\d{5,}/) || [])[0], st: c(iSt), time, addr: c(iA), type: c(iTp), client: c(iN), master: c(iM), city: c(iCity), txt: rowTxt };
   }).filter((r) => r.id);
 }
 // меню бота поменялось — короткое сообщение с новыми кнопками (без длинной справки), удалится само.
@@ -1677,6 +1677,52 @@ browser.runtime.onMessage.addListener(m=>{
 });
 
 
+// Город филиала — из CRM, а не поле ручной настройки карты.
+// Сначала используем колонку «Город» заявки; при её отсутствии — город в
+// таблице «Зарплата директора», как в действующей аналитике DIR HELPER.
+// Не выбираем случайный город при неоднозначных данных.
+let dhMapBranchCache=null;
+async function dhMapBranchCity() {
+  const now=Date.now();
+  if(dhMapBranchCache && now-dhMapBranchCache.at<15*60e3)return dhMapBranchCache.value;
+  const empty={city:'',source:''};
+  try {
+    const base='https://mnc-lead-centre.ru';
+    const list=await fetch(base+'/admin/domain/customer-request/index',{credentials:'include',cache:'no-store'});
+    if(!list.ok || /\/login\b/i.test(list.url))return empty;
+    const doc=new DOMParser().parseFromString(await list.text(),'text/html');
+    // Текущий выбранный город в фильтре CRM, если такой есть.
+    const options=[...doc.querySelectorAll('select')].filter(sel=>/город|city/i.test(
+      [sel.name,sel.id,sel.closest('label')?.textContent||''].join(' ')
+    )).map(sel=>sel.options[sel.selectedIndex]).filter(Boolean)
+      .map(o=>String(o.textContent||'').replace(/\s+/g,' ').trim())
+      .filter(x=>x && !/^(все|выбрать|любой|город|не выбрано)/i.test(x));
+    if(new Set(options).size===1){
+      const value={city:options[0],source:'Выбранный город в CRM'};
+      dhMapBranchCache={at:now,value};return value;
+    }
+    const a=[...doc.querySelectorAll('a[href]')].find(a=>/^зарплата\s+директора$/i.test((a.textContent||'').trim()));
+    if(!a)return empty;
+    const url=new URL(a.getAttribute('href'),base);
+    if(url.origin!==base)return empty;
+    const res=await fetch(url.href,{credentials:'include',cache:'no-store'});
+    if(!res.ok||/\/login\b/i.test(res.url))return empty;
+    const salary=new DOMParser().parseFromString(await res.text(),'text/html');
+    for(const table of salary.querySelectorAll('table')){
+      const head=[...table.querySelectorAll('thead tr')].map(tr=>[...tr.cells].map(c=>(c.textContent||'').trim().toLowerCase())).sort((a,b)=>b.length-a.length)[0]||[];
+      const iCity=head.findIndex(x=>/^город$/.test(x)), iGross=head.findIndex(x=>/общий\s+инкас/.test(x));
+      if(iCity<0||iGross<0)continue;
+      const cityRows=[...table.querySelectorAll('tbody tr')].filter(tr=>/^\d+$/.test((tr.cells[0]?.textContent||'').trim()))
+        .map(tr=>(tr.cells[iCity]?.textContent||'').trim()).filter(c=>c&&!/итого|регионал/i.test(c));
+      if(new Set(cityRows).size===1){
+        const value={city:cityRows[0],source:'CRM · Зарплата директора'};
+        dhMapBranchCache={at:now,value};return value;
+      }
+    }
+  }catch(e){ /* не подставляем выдуманный город */ }
+  dhMapBranchCache={at:now,value:empty};
+  return empty;
+}
 // Карта диспетчера: только заявки, адрес, статус и назначенный мастер.
 // Запрашивается по клику в карте; данные клиентов и телефоны не передаются.
 async function dhMapOrders() {
@@ -1707,9 +1753,14 @@ async function dhMapOrders() {
     master:String(r.master||'').slice(0,100),
     type:String(r.type||'').slice(0,90),
     time:String(r.time||'').slice(0,48),
+    city:String(r.city||'').slice(0,80),
     kind:busy(status(r.st))?'master':'new'
   }));
-  return {ok:true,orders,scanned:all.length,pages,partial,checkedAt:Date.now()};
+  const unique=[...new Set(orders.map(r=>r.city.trim()).filter(Boolean))];
+  const branch=unique.length===1 ? {city:unique[0],source:'CRM · колонка Город'} : await dhMapBranchCity();
+  // Передаём каждой заявке город, установленный CRM, сохраняя собственный город строки.
+  orders.forEach(r=>{if(!r.city)r.city=branch.city||'';});
+  return {ok:true,orders,city:branch.city,citySource:branch.source,scanned:all.length,pages,partial,checkedAt:Date.now()};
 }
 browser.runtime.onMessage.addListener(m => {
   if(!m || m.dhDispatchMap!=='orders') return;
