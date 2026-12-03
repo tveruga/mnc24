@@ -5,7 +5,7 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const HOST='https://tveruga.github.io';
-  const MAP_URL=HOST+'/mnc24/auto-map.html?v=2';
+  const MAP_URL=HOST+'/mnc24/auto-map.html?v=3';
   const frame=$('autoFrame');
   const state={
     orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
@@ -16,6 +16,7 @@
   const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
   const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
   const keyOf=r=>norm(addressQuery(r));
+  const CACHE_KEY='dhAutoMapCacheV3';
   const CITY_ZONES=[
     {re:/красноярск/i,center:[56.012,92.872],zoom:10.65,bbox:[92.15,55.55,94.08,56.6]},
     {re:/ачинск/i,center:[56.269,90.495],zoom:11,bbox:[90.2,56.10,90.83,56.48]},
@@ -81,7 +82,7 @@
     if(!r)return null;
     const k=keyOf(r),manual=state.manual[k],cached=state.cache[k];
     if(good(manual))return manual;
-    if(good(cached)&&Date.now()-cached.at<90*864e5)return cached;
+    if(good(cached)&&cached.verified===true&&Date.now()-cached.at<90*864e5)return cached;
     return null;
   }
   function rowsOfMasters(){
@@ -138,9 +139,9 @@
       if(!rows.length)root.append(make('div','empty-list',id==='newList'?'Сегодня ожидающих заявок нет.':'Нет активных заказов мастеров.'));
     }
   }
-  function select(id){
+  function select(id,focus=true){
     const r=state.orders.find(x=>x.id===String(id));if(!r)return;
-    state.selected=String(id);render();draw({center:r.id});
+    state.selected=String(id);render();draw(focus?{center:r.id}:{});
     const area=$('details');area.replaceChildren();
     area.append(make('h3','',(r.kind==='new'?'Ожидающая заявка №':'Заказ мастера №')+r.id));
     area.append(make('p','',r.address||'Адрес не указан'));
@@ -157,7 +158,7 @@
       retry.style.margin='7px 0';
       retry.onclick=async()=>{
         delete state.cache[keyOf(r)];
-        await browser.storage.local.set({dhAutoMapCacheV2:state.cache});
+        await browser.storage.local.set({[CACHE_KEY]:state.cache});
         if(state.geoBusy)note('Поиск уже выполняется, повтори после завершения.');
         else geocodeMissing().catch(e=>note('Ошибка геокодирования: '+e.message));
       };
@@ -187,7 +188,7 @@
       state.city=n(data.city);state.partial=!!data.partial;state.checkedAt=data.checkedAt||Date.now();
       render();setCityView();draw();
       if(state.selected){
-        if(state.orders.some(x=>x.id===state.selected))select(state.selected);
+        if(state.orders.some(x=>x.id===state.selected))select(state.selected,false);
         else{state.selected='';$('details').replaceChildren(make('h3','','Заявка исчезла из актуального списка'));}
       }
       if(state.partial)note('Не все страницы CRM были прочитаны. Некоторые занятые мастера могут отсутствовать.');
@@ -288,9 +289,9 @@
         }
         // Persist after each request to avoid losing work if user closes panel.
         state.cache=Object.fromEntries(Object.entries(state.cache).filter(([,v])=>v&&Number.isFinite(v.at)&&Date.now()-v.at<90*864e5).sort((a,b)=>b[1].at-a[1].at).slice(0,650));
-        await browser.storage.local.set({dhAutoMapCacheV2:state.cache});
+        await browser.storage.local.set({[CACHE_KEY]:state.cache});
         render();draw();
-        if(state.selected)select(state.selected);
+        if(state.selected)select(state.selected,false);
         if(count<10)await new Promise(resolve=>setTimeout(resolve,1800));
       }
       if(failed)note('Поиск координат временно недоступен: '+state.geocodeError);
@@ -349,9 +350,10 @@
     clearInterval(timer);if($('auto').checked)timer=setInterval(()=>{if(!document.hidden)refresh();},180000);
   };$('auto').onchange();
   (async()=>{
-    const r=await browser.storage.local.get(['dhAutoMapConsent','dhAutoMapCache','dhAutoMapCacheV2','dhConstructorCoords']);
+    const r=await browser.storage.local.get(['dhAutoMapConsent',CACHE_KEY,'dhConstructorCoords']);
     state.consent=r.dhAutoMapConsent===true;
-    state.cache={...Object.fromEntries(Object.entries(r.dhAutoMapCache||{}).filter(([,v])=>good(v))),...(r.dhAutoMapCacheV2&&typeof r.dhAutoMapCacheV2==='object'?r.dhAutoMapCacheV2:{})};
+    // Old geocoder allowed street centroids and wrong houses; do not reuse it.
+    state.cache=r[CACHE_KEY]&&typeof r[CACHE_KEY]==='object'?r[CACHE_KEY]:{};
     state.manual=r.dhConstructorCoords&&typeof r.dhConstructorCoords==='object'?r.dhConstructorCoords:{};
     if(state.consent)await enable();
     await refresh();
