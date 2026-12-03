@@ -9,7 +9,7 @@ const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
   generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
-  dateFallback:0,fromLocal:0,missingLocal:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
+  dateFallback:0,fromLocal:0,missingLocal:0,missingLocalForPeriod:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
   lastScan:null,expected:{0:null,'-1':null}};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
@@ -104,7 +104,7 @@ function audit(){
     'проверено '+(data.scanned||0)+' строк / '+(data.pages||0)+' стр.',
     'своих за месяц '+data.own,
     'по нужному месяцу '+(data.matched||0),
-    'пусто «Создано (лок)» '+(data.missingLocal||0),
+    'пусто «Создано (лок)» за месяц '+(data.missingLocalForPeriod||0),
     'запасная дата '+(data.dateFallback||0),
     'без даты '+(data.undated||0),
     'источник не определён '+(data.unknown||0),
@@ -128,7 +128,8 @@ $('copyDiag').onclick=async()=>{
     declaredTotal:d?.total??null,own:d?.own??null,matched:d?.matched??null,
     partners:d?.partners??null,unknown:d?.unknown??null,undated:d?.undated??null,
     dateFallback:d?.dateFallback??null,sourceMismatch:d?.sourceMismatch??null,
-    noAddress:d?.noAddress??null,missingLocal:d?.missingLocal??null,dateField:d?.source??null,sorted:d?.sorted??null,
+    noAddress:d?.noAddress??null,missingLocal:d?.missingLocal??null,
+    missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
     geolocated:state.orders.filter(r=>good(geocoded(r))).length
   };
   const clean=JSON.stringify(payload,null,2);
@@ -263,6 +264,7 @@ async function load(offset=state.offset){
     state.undated=data.undated||0;state.pages=data.pages||0;state.totalInCRM=data.total||0;
     state.dateFallback=data.dateFallback||0;state.fromLocal=data.fromLocal||0;
     state.noAddress=data.noAddress||0;state.missingLocal=data.missingLocal||0;
+    state.missingLocalForPeriod=data.missingLocalForPeriod||0;
     state.sourceMismatch=data.sourceMismatch||0;
     state.finishReason=data.finishReason||'';state.sorted=!!data.sorted;
     state.lastScan=data;
