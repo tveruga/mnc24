@@ -1695,7 +1695,8 @@ async function dhMapOrders() {
   }
   const status=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
   const waiting=s=>/^(ожидает|новая|не назначена|создана)(\s|$)/i.test(s);
-  const busy=s=>/^в (работе|пути)(\s|$)/i.test(s);
+  // «В работе СД» — отдельный поток, на карте диспетчера не показываем.
+  const busy=s=>/^в (работе|пути)(\s|$)/i.test(s) && !/^в работе\s+сд(?:\s|$|[(:.,/-])/i.test(s);
   const orders=all.filter(r=>{
     const st=status(r.st);
     return (waiting(st) && !r.master) || (busy(st) && !!r.master);
