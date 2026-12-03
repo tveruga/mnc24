@@ -108,7 +108,8 @@ function audit(){
       ' (вариантов '+(data.filterCandidates||0)+')',
     'пагинация '+(data.pagingDetected?('CRM '+(data.pagingKey||'')):'стандартная'),
     'завершено: '+(data.finishReason==='default-list-limited'?'CRM вернула ограниченный список':(data.finishReason||'нет')),
-    'своих за месяц '+data.own,
+    'своих из списка '+data.own,
+    'подтверждённых своих адресов на карте '+state.orders.length,
     'по нужному месяцу '+(data.matched||0),
     'пусто «Создано (лок)» за месяц '+(data.missingLocalForPeriod||0),
     'запасная дата '+(data.dateFallback||0),
@@ -131,7 +132,7 @@ function audit(){
   root.classList.toggle('warn',incomplete);
   // A mismatch is never silently presented as confirmed geography, even
   // if page count claims to be complete.
-  $('total').textContent=(incomplete?'≥ ':'')+(data.own||0).toLocaleString('ru-RU');
+  $('total').textContent=(incomplete?'≥ ':'')+Math.max(data.own||0,state.orders.length).toLocaleString('ru-RU');
 }
 $('copyDiag').onclick=async()=>{
   const d=state.lastScan;
