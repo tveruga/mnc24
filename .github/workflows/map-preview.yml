@@ -21,7 +21,9 @@ jobs:
           m=json.loads((root/'manifest.json').read_text())
           assert m['version']=='15.17', 'Preview must not bump released version'
           assert not any('geoapify.com' in p for p in m['permissions'])
-          assert {'map.html','map.css','map.js'} <= set(m['web_accessible_resources'])
+          assert {'map.html','map.css','map.js','map-overlay.js'} <= set(m['web_accessible_resources'])
+          scripts=next(x['js'] for x in m['content_scripts'] if 'content.js' in x['js'])
+          assert scripts.index('genie.js') < scripts.index('map-overlay.js') < scripts.index('content.js')
           html=(root/'map.html').read_text()
           js=(root/'map.js').read_text()
           ids=set(re.findall(r'\bid="([^"]+)"',html))
@@ -29,9 +31,17 @@ jobs:
           assert needed <= ids, (needed-ids)
           assert "dhDispatchMap" in (root/'tg.js').read_text()
           assert "data-a=\"map\"" in (root/'content.js').read_text()
+          assert "window.__dhMapOverlay()" in (root/'content.js').read_text()
+          assert "window.__dhMapOverlay()" in (root/'sidebar.js').read_text()
+          assert "map-overlay.js" in (root/'sidebar.html').read_text()
+          assert "dhGenie(" in (root/'map-overlay.js').read_text()
+          assert "browser.tabs.create({url:browser.runtime.getURL('map.html')})" not in (root/'sidebar.js').read_text()
           assert "id=\"mapbtn\"" in (root/'sidebar.html').read_text()
           assert "getElementById('mapbtn')" in (root/'sidebar.js').read_text()
           assert "dhYandexConsent" in js and 'yandex.ru' in html
+          assert 'id="city"' not in html and "dhYandexCity" not in js
+          assert "dhMapBranchCity" in (root/'tg.js').read_text()
+          assert "waiting(st) && isToday(r.time)" in (root/'tg.js').read_text()
           assert 'https://tveruga.github.io/mnc24/dispatch-map.html' in html
           host=(root/'site/dispatch-map.js').read_text()
           assert 'api-maps.yandex.ru/2.1/' in host and 'window.ymaps.geocode' in host
@@ -55,7 +65,7 @@ jobs:
                       z.writestr('manifest.json',json.dumps(m,ensure_ascii=False,indent=2)+'\n')
                   else: z.write(f,f.as_posix())
           with zipfile.ZipFile(out) as z:
-              assert {'map.html','map.css','map.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
+              assert {'map.html','map.css','map.js','map-overlay.js','genie.js','content.js','tg.js','manifest.json'}<=set(z.namelist())
               assert b'dhDispatchMap' in z.read('tg.js')
               assert b'dhYandexConsent' in z.read('map.js')
               print('Verified',len(z.namelist()),'files,',out.stat().st_size,'bytes')
