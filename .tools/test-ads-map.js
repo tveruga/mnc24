@@ -92,5 +92,47 @@ assert(tg.includes('dhAdsMapProgress'),'scan must publish live counts');
   assert.equal(x.scanned,1500);
 }
 
+
+{
+  // Replicates the observed 8-vs-126 failure: 'Создано (лок)' column is
+  // present on every page, but values exist in just 8 of 126 November leads.
+  const goal=126,rows=[],total=goal+15;
+  for(let i=0;i<total;i++){
+    const own=i<goal;
+    rows.push({
+      id:String(600000+i),
+      createdLocal:own&&i<8?'16.11.2026 10:00':'',
+      created:own?'16.11.2026 10:00':'03.12.2026 10:00',
+      partner:false,address:'Тестовая улица, '+i,city:'Красноярск',
+      status:'Закрыто'
+    });
+  }
+  const old=mk(async page=>{
+    const part=rows.slice((page-1)*12,page*12);
+    return {...makePage(part),total:rows.length};
+  });
+  const result=await old.dhAdsMapOrders(-1);
+  assert.equal(result.own,126,
+    'all 126 should count, not the 8 with populated Created local');
+  assert.equal(result.dateFallback,118,
+    '118 rows should use customer request date as the correct month source');
+  assert.equal(result.complete,true);
+  assert(result.pages>=12);
+}
+{
+  // A conflicting local-created date must not overwrite the actual date
+  // of the customer request when attributing an advertising month.
+  const conflicting=mk(async page=>page===1?makePage([{
+    id:'987654',created:'27.11.2026 15:00',
+    createdLocal:'01.12.2026 08:00',partner:false,
+    address:'улица Ленина, 10',city:'Красноярск'
+  }]):makePage([]));
+  const result=await conflicting.dhAdsMapOrders(-1);
+  assert.equal(result.own,1);
+  assert.equal(result.sourceMismatch,1);
+}
+assert(ads.includes('function audit()'), 'scan audit must not disappear after geocoding');
+assert(ads.includes("id") || html.includes('id="copyDiag"'), 'diagnostics copy button available');
+
 assert(host.includes("data.mode==='ads'"), 'marketing heatmap does not impact dispatch map');
 console.log('PASS own/partner/unknown filter, current + previous month, bad dates, address data and heatmap');
