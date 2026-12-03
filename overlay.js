@@ -26,7 +26,19 @@
     dhGenie(b, true).onfinish = () => { b.remove(); if (box === b) box = null; busy = false; };
   }
   window.__dhOv = () => (box ? close() : open());
-  // ✕ внутри окна
-  window.addEventListener('message', (e) => { if (e.origin === ORIGIN && box && e.source === box.firstChild.contentWindow && e.data && e.data.dhOv === 'close') close(); });
+  // Events only from the actual embedded DIR HELPER frame.
+  window.addEventListener('message', (e) => {
+    if(e.origin !== ORIGIN || !box || e.source !== box.firstChild.contentWindow || !e.data)return;
+    if(e.data.dhOv === 'close'){close();return;}
+    if(e.data.dhMapOverlay === 'toggle' && typeof window.__dhMapOverlay === 'function'){
+      const r=e.data.anchor;
+      const frameRect=box.firstChild.getBoundingClientRect();
+      if(!r||!Number.isFinite(r.x)||!Number.isFinite(r.y))return;
+      // Translate coordinates from the sidebar iframe into tab coordinates.
+      const x=frameRect.left+Math.max(0,Math.min(frameRect.width,r.x));
+      const y=frameRect.top+Math.max(0,Math.min(frameRect.height,r.y));
+      window.__dhMapOverlay({x,y});
+    }
+  });
   open();
 })();
