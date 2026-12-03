@@ -1,165 +1,250 @@
-/* DIR HELPER — Конструктор Яндекс Карт без API-ключа.
-   Метки обновляются только после ручного импорта файла в новую карту. */
+/* DIR HELPER — automatic map with OpenFreeMap and Photon.
+   No key, manual import or manual coordinates. Addresses are sent to Photon
+   only after the user explicitly consents. No customer names or phone numbers. */
 (() => {
   'use strict';
   const $=id=>document.getElementById(id);
-  const state={orders:[],city:'',manual:{},old:{},selected:'',busy:false,partial:false,checkedAt:0};
-  const text=x=>String(x??'').trim();
-  const norm=x=>text(x).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
-  const escape=x=>text(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
-  const note=x=>{$('notice').textContent=x;$('notice').classList.toggle('show',!!x);};
-  const node=(tag,cls,label)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(label!=null)a.textContent=label;return a;};
-  const link=(box,url,label)=>{const a=node('a','',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';box.append(a);};
-  const good=c=>c&&Number.isFinite(c.lat)&&Number.isFinite(c.lon)&&Math.abs(c.lat)<=85&&Math.abs(c.lon)<=180;
-  const query=r=>{const city=text(r.city||state.city),addr=text(r.address);return [city&&!norm(addr).includes(norm(city))?city:'',addr,'Россия'].filter(Boolean).join(', ');};
-  const key=r=>norm(query(r));
-  const coords=r=>{const p=state.manual[key(r)]||state.old[key(r)];return good(p)?p:null;};
-  const active=()=>{const map=new Map();for(const r of state.orders.filter(x=>x.kind==='master'&&text(x.master))){
-    const id=norm(r.master),v=map.get(id);if(!v||(/^в работе/i.test(r.status)&&!/^в работе/i.test(v.status)))map.set(id,r);
-  }return [...map.values()];};
-  const dist=(a,b)=>{const rad=n=>n*Math.PI/180;
-    const dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
-    return 12742*Math.asin(Math.min(1,Math.sqrt(Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2)));
+  const HOST='https://tveruga.github.io';
+  const MAP_URL=HOST+'/mnc24/auto-map.html';
+  const frame=$('autoFrame');
+  const state={
+    orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
+    busy:false,geoBusy:false,cache:{},manual:{},checkedAt:0,partial:false,
+    markerCount:0,attempted:0,geocodeError:''
   };
-  const nearest=job=>{const p=coords(job);return !p?[]:active().map(r=>({r,c:coords(r)})).filter(x=>x.c)
-    .map(x=>({r:x.r,km:dist(p,x.c)})).sort((a,b)=>a.km-b.km);};
-  const fmt=d=>d<1?Math.round(d*1000)+' м':d<10?d.toFixed(1)+' км':Math.round(d)+' км';
+  const n=s=>String(s??'').trim();
+  const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
+  const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
+  const keyOf=r=>norm(addressQuery(r));
+  const good=p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=85&&Math.abs(p.lon)<=180;
+  const note=s=>{$('notice').textContent=s;$('notice').classList.toggle('show',!!s);};
+  const mapMsg=s=>{$('mapMsg').textContent=s||'';$('mapMsg').classList.toggle('hidden',!s);};
+  const make=(tag,cls,label)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(label!=null)a.textContent=label;return a;};
+  const link=(box,url,label)=>{const a=make('a','',label);a.href=url;a.rel='noopener noreferrer';a.target='_blank';box.append(a);};
+  function addressQuery(r){
+    const address=n(r.address),city=n(r.city||state.city);
+    return [city&&!norm(address).includes(norm(city))?city:'',address,'Россия'].filter(Boolean).join(', ');
+  }
+  function coords(r){
+    if(!r)return null;
+    const k=keyOf(r),manual=state.manual[k],cached=state.cache[k];
+    if(good(manual))return manual;
+    if(good(cached)&&Date.now()-cached.at<90*864e5)return cached;
+    return null;
+  }
+  function rowsOfMasters(){
+    const m=new Map();
+    for(const r of state.orders.filter(x=>x.kind==='master'&&n(x.master))){
+      const id=norm(r.master),prev=m.get(id);
+      if(!prev||(/^в работе/i.test(r.status)&&!/^в работе/i.test(prev.status)))m.set(id,r);
+    }
+    return [...m.values()];
+  }
+  const radians=x=>x*Math.PI/180;
+  const distance=(a,b)=>{
+    const x=radians(b.lat-a.lat),y=radians(b.lon-a.lon);
+    return 12742*Math.asin(Math.min(1,Math.sqrt(Math.sin(x/2)**2+Math.cos(radians(a.lat))*Math.cos(radians(b.lat))*Math.sin(y/2)**2)));
+  };
+  const fmtKm=x=>x<1?Math.round(x*1000)+' м':x<10?x.toFixed(1)+' км':Math.round(x)+' км';
+  function nearest(job){
+    const c=coords(job);
+    return c?rowsOfMasters().map(r=>({r,c:coords(r)})).filter(x=>good(x.c)).map(x=>({r:x.r,km:distance(c,x.c)})).sort((a,b)=>a.km-b.km):[];
+  }
+  function send(type,data={}){
+    if(state.ready&&frame.contentWindow)frame.contentWindow.postMessage({dhAutoMap:true,type,...data},HOST);
+  }
+  function draw({fit=false,center='',focus=true}={}){
+    if(!state.ready)return;
+    const pts=state.orders.filter(r=>good(coords(r))).slice(0,250).map(r=>{
+      const c=coords(r);return {id:String(r.id),coords:[c.lat,c.lon],kind:r.kind};
+    });
+    state.markerCount=pts.length;
+    const selected=state.orders.find(r=>r.id===state.selected);
+    send('draw',{points:pts,selected:state.selected,
+      nearest:selected?nearest(selected).slice(0,3).map(x=>x.r.id):[],
+      fit,center,focus});
+  }
   function render(){
-    const nw=state.orders.filter(r=>r.kind==='new'),work=active();
-    $('nnew').textContent=nw.length;$('nmaster').textContent=work.length;
-    $('counts').textContent='Ожидают сегодня: '+nw.length+' · активные мастера: '+work.length+
-      ' · точки с координатами: '+state.orders.filter(r=>coords(r)).length+'/'+state.orders.length+
-      (state.city?' · город: '+state.city:' · город из адресов');
+    const waiting=state.orders.filter(r=>r.kind==='new'),work=rowsOfMasters();
+    const known=state.orders.filter(r=>good(coords(r))).length;
+    $('counts').textContent='Ожидают сегодня: '+waiting.length+' · мастеров на заказах: '+work.length+
+      ' · меток: '+known+'/'+state.orders.length+(state.city?' · город: '+state.city:' · город из адресов')+
+      (state.geoBusy?' · ищу адреса…':'');
+    $('nnew').textContent=String(waiting.length);$('nmaster').textContent=String(work.length);
     $('updated').textContent=state.checkedAt?'CRM проверена: '+new Date(state.checkedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
-    for(const [id,rows]of [['newList',nw],['masterList',work]]){
+    for(const [id,rows]of [['newList',waiting],['masterList',work]]){
       const root=$(id);root.replaceChildren();
-      for(const r of rows){
-        const b=node('button','order'+(r.id===state.selected?' selected':''));
+      for(const row of rows){
+        const b=make('button','order'+(row.id===state.selected?' selected':''));
         b.type='button';
-        b.innerHTML='<span class="line"><span>№'+escape(r.id)+'</span><span class="tag '+(r.kind==='master'?'master':'')+'">'+
-          escape(r.status)+'</span></span><div class="addr">'+escape(r.kind==='master'?r.master+' · '+r.address:r.address||'Нет адреса')+
-          '</div><div class="sub">'+escape(r.time)+' · '+(coords(r)?'✓ координаты есть':'⚠ нет координат')+'</div>';
-        b.onclick=()=>select(r.id);root.append(b);
+        b.innerHTML='<span class="line"><span>№'+esc(row.id)+'</span><span class="tag '+(row.kind==='master'?'master':'')+'">'+esc(row.status)+'</span></span>'+
+          '<div class="addr">'+esc(row.kind==='master'?row.master+' · '+row.address:row.address||'Адрес не указан')+'</div>'+
+          '<div class="sub">'+esc(row.time||'')+' · '+(coords(row)?'✓ на карте':'⌕ ищу адрес')+'</div>';
+        b.onclick=()=>select(row.id);
+        root.append(b);
       }
-      if(!root.children.length)root.append(node('div','empty-list',id==='newList'?'Сегодня ожидающих заявок нет.':'Нет активных заказов мастеров.'));
+      if(!rows.length)root.append(make('div','empty-list',id==='newList'?'Сегодня ожидающих заявок нет.':'Нет активных заказов мастеров.'));
     }
   }
   function select(id){
     const r=state.orders.find(x=>x.id===String(id));if(!r)return;
-    state.selected=r.id;render();const area=$('details');area.replaceChildren();
-    area.append(node('h3','',(r.kind==='new'?'Ожидает №':'Заказ мастера №')+r.id),
-      node('p','',r.address||'Адрес в CRM не указан'),node('p','',r.kind==='master'?r.master:''));
-    const links=node('div');links.style.margin='7px 0';
-    link(links,'https://yandex.ru/maps/?text='+encodeURIComponent(query(r)),'Открыть адрес в Яндекс Картах');
-    links.append(node('span','',' · '));
-    link(links,'https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(r.id),'Открыть CRM');
+    state.selected=String(id);render();draw({center:r.id});
+    const area=$('details');area.replaceChildren();
+    area.append(make('h3','',(r.kind==='new'?'Ожидающая заявка №':'Заказ мастера №')+r.id));
+    area.append(make('p','',r.address||'Адрес не указан'));
+    if(r.kind==='master')area.append(make('p','',r.master+' · '+r.status));
+    const links=make('div');links.style.margin='7px 0';
+    link(links,'https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(r.id),'Открыть заявку в CRM');
+    links.append(make('span','',' · '));
+    link(links,'https://yandex.ru/maps/?text='+encodeURIComponent(addressQuery(r)),'Открыть адрес в Яндекс Картах');
     area.append(links);
-    const c=coords(r);
-    if(!c)area.append(node('div','warning','Нужно добавить координаты: открой адрес в Яндекс Картах и скопируй широту и долготу.'));
-    else area.append(node('p','','Координаты: '+c.lat.toFixed(6)+', '+c.lon.toFixed(6)));
-    if(r.kind==='new'&&c){
-      const close=nearest(r);if(close.length){
-        area.append(node('p','','Ближайшие мастера по прямой:'));
-        for(const [i,t]of close.slice(0,5).entries()){
-          const bar=node('div','near'),left=node('div');
-          left.append(node('strong','',(i+1)+'. '+t.r.master),node('small','',t.r.address));
-          bar.append(left,node('b','',fmt(t.km)));area.append(bar);
+    const pos=coords(r);
+    if(!pos)area.append(make('div','warning','Точка ещё не найдена. Если адрес есть, нажми «Обновить заявки» — поиск повторится для новых адресов.'));
+    else if(pos.approximate)area.append(make('div','warning','Положение приблизительное: сервис нашёл улицу или объект, но не подтвердил точный дом.'));
+    else area.append(make('p','','Координаты найдены автоматически.'));
+    if(r.kind==='new'&&pos){
+      const close=nearest(r);
+      if(close.length){
+        area.append(make('p','','Ближайшие мастера по адресам их заказов (по прямой):'));
+        for(const [i,t]of close.slice(0,6).entries()){
+          const bar=make('div','near'),left=make('div');
+          left.append(make('strong','',(i+1)+'. '+t.r.master),make('small','',t.r.address+' · '+t.r.status));
+          bar.append(left,make('b','',fmtKm(t.km)));area.append(bar);
         }
-      }
+      } else area.append(make('p','','Пока нет координат активных заказов мастеров.'));
     }
-    const form=node('form','coord'),lat=node('input'),lon=node('input');
-    lat.placeholder='Широта 56.0';lon.placeholder='Долгота 92.8';
-    lat.setAttribute('aria-label','Широта');lon.setAttribute('aria-label','Долгота');
-    if(c){lat.value=c.lat;lon.value=c.lon;}
-    const save=node('button','primary','✓ Сохранить координаты');save.type='submit';
-    form.append(node('span','','Координаты:'),lat,lon,save);
-    if(state.manual[key(r)]){
-      const reset=node('button','','Сбросить');reset.type='button';
-      reset.onclick=async()=>{delete state.manual[key(r)];await browser.storage.local.set({dhConstructorCoords:state.manual});render();select(r.id);};
-      form.append(reset);
-    }
-    form.onsubmit=async e=>{
-      e.preventDefault();
-      const p=Number(lat.value.replace(',','.')),q=Number(lon.value.replace(',','.'));
-      if(!lat.value.trim()||!lon.value.trim()||!Number.isFinite(p)||!Number.isFinite(q)||Math.abs(p)>85||Math.abs(q)>180){
-        note('Координаты неверны: широта от −85 до 85, долгота от −180 до 180.');return;
-      }
-      state.manual[key(r)]={lat:p,lon:q,at:Date.now()};
-      await browser.storage.local.set({dhConstructorCoords:state.manual});
-      note('Координаты заявки №'+r.id+' сохранены.');render();select(r.id);
-    };
-    area.append(form);
   }
   async function refresh(){
-    if(state.busy)return;state.busy=true;const btn=$('refresh');btn.disabled=true;btn.textContent='⏳ Загружаю…';
+    if(state.busy)return;state.busy=true;
+    const b=$('refresh');b.disabled=true;b.textContent='⏳ Загружаю…';
     try{
       const data=await browser.runtime.sendMessage({dhDispatchMap:'orders'});
-      if(!data?.ok)throw new Error(data?.err||'Не удалось получить ответ от CRM');
+      if(!data?.ok)throw Error(data?.err||'Не удалось получить ответ от CRM');
       state.orders=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id))&&['new','master'].includes(r.kind));
-      state.city=text(data.city);state.checkedAt=data.checkedAt||Date.now();state.partial=!!data.partial;
-      render();
-      if(state.selected&&state.orders.some(r=>r.id===state.selected))select(state.selected);
-      else if(state.selected){state.selected='';$('details').replaceChildren(node('h3','','Заявка исчезла из актуального списка'));}
-      note(state.partial?'CRM проверена не полностью: отдельные активные заказы могут отсутствовать.':'');
-    }catch(e){note('Ошибка CRM: '+e.message+'. Проверь авторизацию.');}
-    finally{state.busy=false;btn.disabled=false;btn.textContent='↻ Обновить заявки';}
+      state.city=n(data.city);state.partial=!!data.partial;state.checkedAt=data.checkedAt||Date.now();
+      render();draw({fit:true});
+      if(state.selected){
+        if(state.orders.some(x=>x.id===state.selected))select(state.selected);
+        else{state.selected='';$('details').replaceChildren(make('h3','','Заявка исчезла из актуального списка'));}
+      }
+      if(state.partial)note('Не все страницы CRM были прочитаны. Некоторые занятые мастера могут отсутствовать.');
+      else note('');
+      if(state.consent)geocodeMissing().catch(e=>note('Ошибка поиска адресов: '+e.message));
+    }catch(e){note('Ошибка загрузки заявок: '+e.message+'. Проверь авторизацию в CRM.');}
+    finally{state.busy=false;b.disabled=false;b.textContent='↻ Обновить заявки';}
   }
-  function download(name,content){
-    const blob=new Blob(['\uFEFF',content],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob);
-    const a=node('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  async function geocodeOne(r){
+    const q=addressQuery(r);
+    const params=new URLSearchParams({q,limit:'5',lang:'ru'});
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch('https://photon.komoot.io/api/?'+params.toString(),{
+        method:'GET',mode:'cors',cache:'no-store',signal:controller.signal
+      });
+      if(!response.ok)throw Error('Сервис поиска адресов ответил '+response.status);
+      const data=await response.json();
+      const city=norm(r.city||state.city);
+      const options=(Array.isArray(data.features)?data.features:[]).filter(f=>{
+        const c=f?.geometry?.coordinates,p=f?.properties;
+        if(!Array.isArray(c)||!Number.isFinite(c[0])||!Number.isFinite(c[1])||!p)return false;
+        const country=norm(p.countrycode||'');
+        return !country||country==='ru';
+      });
+      const scored=options.map(f=>{
+        const p=f.properties;
+        const resultCity=norm(p.city||p.locality||p.county||'');
+        const street=norm(p.street||p.name||'');
+        const whole=norm([p.name,p.street,p.city,p.county,p.district,p.housenumber].filter(Boolean).join(' '));
+        let score=0;
+        if(city && resultCity===city)score+=5;
+        else if(city&&resultCity.includes(city))score+=3;
+        else if(city&&!whole.includes(city))score-=8;
+        if(p.housenumber)score+=4;
+        if(p.street)score+=2;
+        if(p.osm_key==='highway')score+=1;
+        if(!p.street&&!p.housenumber)score-=4;
+        if(street && norm(r.address).includes(street))score+=2;
+        return {f,score};
+      }).sort((a,b)=>b.score-a.score);
+      const best=scored[0];
+      // Never pin ambiguous city centres as if they were a street address.
+      if(!best||best.score<1)return {miss:true};
+      const f=best.f,p=f.properties;
+      return {lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],
+        approximate:!p.housenumber,at:Date.now()};
+    }finally{clearTimeout(timer);}
   }
-  function csvEscape(v){return '"'+String(v??'').replace(/"/g,'""')+'"';}
-  function exportCSV(){
-    const rows=[...state.orders.filter(r=>r.kind==='new'),...active()];
-    const valid=rows.map(r=>({r,c:coords(r)})).filter(x=>x.c),missing=rows.length-valid.length;
-    if(!valid.length){note('Нет координат для выгрузки. Выбери заявку слева, открой её адрес на Яндексе и укажи координаты.');return;}
-    if(!confirm('Сохранить CSV с адресами заявок? При импорте данные передаются Яндексу. Не публикуй ссылку на карту с клиентскими адресами.\n\nИмена клиентов и телефоны не экспортируются.'+
-      (missing?'\nЗаявок без координат (будут пропущены): '+missing:'')))return;
-    const data=valid.map(({r,c})=>[
-      c.lat.toFixed(7),c.lon.toFixed(7),
-      csvEscape((r.kind==='new'?'Ожидает сегодня':'На заказе')+' · №'+r.id+' · '+r.address),
-      csvEscape(r.kind==='new'?'Ожидает №'+r.id:'Мастер · заказ №'+r.id),''
-    ].join(',')).join('\r\n')+'\r\n';
-    download('DIR-HELPER-map-'+new Date().toISOString().slice(0,10)+'.csv',data);
-    note('CSV готов: '+valid.length+' меток. В Конструкторе нажми «Импорт» и выбери файл. Каждая загрузка создаёт новую карту.'+
-      (missing?' Пропущено без координат: '+missing+'.':''));
+  let geocodePromise=null;
+  async function geocodeMissing(){
+    if(!state.consent||geocodePromise)return geocodePromise;
+    geocodePromise=(async()=>{
+      state.geoBusy=true;state.geocodeError='';render();
+      // Fair-use public Photon: max eight new distinct addresses per refresh, no more
+      // than one request every two seconds, with a persistent local address cache.
+      const jobs=new Map();
+      for(const r of state.orders)if(n(r.address)&&!jobs.has(keyOf(r)))jobs.set(keyOf(r),r);
+      let count=0,failed=0;
+      for(const [k,r] of jobs){
+        const old=state.cache[k];
+        if(good(state.manual[k])||(old&&Date.now()-old.at < (old.miss?24*3600e3:90*864e5)))continue;
+        if(count>=8)break;
+        try{
+          const found=await geocodeOne(r);
+          state.cache[k]={...found,at:Date.now()};
+          count++;
+        }catch(e){
+          failed++;state.geocodeError=e.name==='AbortError'?'Сервис координат не ответил вовремя.':e.message;
+          break;
+        }
+        // Persist after each request to avoid losing work if user closes panel.
+        state.cache=Object.fromEntries(Object.entries(state.cache).filter(([,v])=>v&&Number.isFinite(v.at)&&Date.now()-v.at<90*864e5).sort((a,b)=>b[1].at-a[1].at).slice(0,650));
+        await browser.storage.local.set({dhAutoMapCache:state.cache});
+        render();draw({fit:!state.selected});
+        if(state.selected)select(state.selected);
+        if(count<8)await new Promise(resolve=>setTimeout(resolve,2000));
+      }
+      if(failed)note('Поиск координат временно недоступен: '+state.geocodeError);
+      else if(count===8 && jobs.size>8)note('Часть адресов ещё определяется: сервис ограничен по нагрузке. Следующая партия — при обновлении через 3 минуты.');
+      else if(!state.partial)note('');
+      state.geoBusy=false;render();draw({fit:!state.selected});
+    })().finally(()=>{state.geoBusy=false;geocodePromise=null;render();});
+    return geocodePromise;
   }
-  function validEmbed(raw){
-    let input=text(raw);if(input.includes('<iframe')){
-      const m=input.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
-      if(!m)throw Error('Не найдена ссылка src в коде iframe.');
-      input=m[1].replace(/&amp;/g,'&');
+  window.addEventListener('message',e=>{
+    if(e.origin!==HOST || e.source!==frame.contentWindow || !e.data || e.data.dhAutoMap!==true)return;
+    const msg=e.data;
+    if(msg.type==='hello'){
+      state.hello=true;
+      frame.contentWindow.postMessage({dhAutoMap:true,type:'ping'},HOST);
     }
-    let u;try{u=new URL(input);}catch(e){throw Error('Вставь код iframe из Конструктора или ссылку на готовую карту.');}
-    if(u.protocol!=='https:'||!['yandex.ru','www.yandex.ru','yandex.com','www.yandex.com'].includes(u.hostname)||!u.pathname.startsWith('/map-widget/v1/'))
-      throw Error('Разрешена только ссылка от Яндекса https://yandex.ru/map-widget/v1/…');
-    if(!/^constructor:[\w-]+$/i.test(u.searchParams.get('um')||'')&&!/\/-\/[\w-]+\/?$/.test(u.pathname))
-      throw Error('Вставь именно код iframe готовой карты Конструктора.');
-    return u.href;
+    if(msg.type==='ready'){
+      state.ready=true;mapMsg('');draw({fit:true});
+      if(state.consent)geocodeMissing().catch(er=>note('Ошибка поиска адресов: '+er.message));
+    }
+    if(msg.type==='error')mapMsg(msg.message||'Не удалось открыть карту');
+    if(msg.type==='click'&&/^\d+$/.test(String(msg.id)))select(String(msg.id));
+  });
+  async function enable(){
+    state.consent=true;
+    await browser.storage.local.set({dhAutoMapConsent:true});
+    $('consentPanel').classList.add('hidden');
+    frame.src=MAP_URL;
+    mapMsg('Загружаю карту…');
   }
-  function showEmbed(url){
-    $('constructorFrame').src=url||'about:blank';
-    $('embed').value=url||'';$('empty').classList.toggle('hidden',!!url);
-  }
-  $('embedSave').onclick=async()=>{
-    try{const u=validEmbed($('embed').value);await browser.storage.local.set({dhConstructorEmbed:u});
-      showEmbed(u);note('Карта загружена. Важно: новые заявки в ней автоматически не появляются — экспортируй новый снимок.');}
-    catch(e){note(e.message);}
-  };
-  $('embedClear').onclick=async()=>{await browser.storage.local.remove('dhConstructorEmbed');showEmbed('');note('Встроенная карта отключена.');};
-  $('export').onclick=exportCSV;
-  $('openConstructor').onclick=()=>browser.tabs.create({url:'https://yandex.ru/map-constructor/'}).catch(e=>note(e.message));
+  $('enable').onclick=enable;
   $('refresh').onclick=refresh;
+  $('fit').onclick=()=>send('fit');
   let timer=null;
   $('auto').onchange=()=>{
     clearInterval(timer);if($('auto').checked)timer=setInterval(()=>{if(!document.hidden)refresh();},180000);
   };$('auto').onchange();
   (async()=>{
-    const r=await browser.storage.local.get(['dhConstructorCoords','dhConstructorEmbed','dhYandexCache']);
+    const r=await browser.storage.local.get(['dhAutoMapConsent','dhAutoMapCache','dhConstructorCoords']);
+    state.consent=r.dhAutoMapConsent===true;
+    state.cache=r.dhAutoMapCache&&typeof r.dhAutoMapCache==='object'?r.dhAutoMapCache:{};
     state.manual=r.dhConstructorCoords&&typeof r.dhConstructorCoords==='object'?r.dhConstructorCoords:{};
-    state.old=r.dhYandexCache&&typeof r.dhYandexCache==='object'?r.dhYandexCache:{};
-    if(r.dhConstructorEmbed){try{showEmbed(validEmbed(r.dhConstructorEmbed));}catch(e){showEmbed('');note('Сохранённая ссылка неверна, введи её заново.');}}
+    if(state.consent)await enable();
     await refresh();
-  })().catch(e=>note('Ошибка запуска карты: '+e.message));
+  })().catch(e=>note('Ошибка запуска: '+e.message));
 })();
