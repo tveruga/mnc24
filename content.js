@@ -148,7 +148,7 @@
     const toggle = () => p.classList.toggle('mnc-min');
     p.querySelector('.mnc-x').onclick = (e) => { e.stopPropagation(); toggle(); };
     p.querySelector('.mnc-title').onclick = toggle;
-    p.querySelector('.mnc-an').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('an'); };
+    p.querySelector('.mnc-an').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('an', e.currentTarget); };
     p.querySelector('.mnc-upd').onclick = async (e) => {
       e.stopPropagation(); const u = e.currentTarget; u.classList.add('spin');
       const r = await browser.runtime.sendMessage({ dhUpdate: true }).catch((er) => ({ text: er.message }));
@@ -156,9 +156,9 @@
       dhUpdToast(document, r);
     };
     p.querySelector('.mnc-set').onclick = (e) => { e.stopPropagation(); browser.runtime.sendMessage({ openOptions: true }).catch(() => {}); };
-    p.querySelector('.mnc-top').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('rt'); };
-    p.querySelector('.mnc-ad').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('ad'); };
-    p.querySelector('.mnc-zp').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('zp'); };
+    p.querySelector('.mnc-top').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('rt', e.currentTarget); };
+    p.querySelector('.mnc-ad').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('ad', e.currentTarget); };
+    p.querySelector('.mnc-zp').onclick = (e) => { e.stopPropagation(); window.__mncDash && window.__mncDash.toggle('zp', e.currentTarget); };
     return p;
   }
 
@@ -1061,7 +1061,10 @@
     if (!e.data || !/^moz-extension:/.test(e.origin)) return;
     if (e.data.dirHelper === 'panel') { const pp = document.getElementById('mnc-ext-panel'); if (pp) pp.classList.toggle('mnc-min'); return; }
     if (e.data.dirHelper !== 'toggle') return;
-    window.__mncDash && window.__mncDash.toggle(e.data.mode || 'an');
+    // Mini-CRM panel can pass an anchor relative to the embedded CRM viewport.
+    const raw=e.data.anchor;
+    const origin=raw&&Number.isFinite(raw.x)&&Number.isFinite(raw.y)?{x:raw.x,y:raw.y}:null;
+    window.__mncDash && window.__mncDash.toggle(e.data.mode || 'an',origin);
   });
   if (window === window.top) browser.runtime.onMessage.addListener((m) => {
     if (m && m.dhAssign) return (async () => {
@@ -1146,7 +1149,7 @@
       else if (a === 'pcs') dhShowDevices(document);
       else if (a === 'bot') { const r = await browser.storage.local.get('tgHere'); const on = r.tgHere !== true; if (!on && !confirm('Выключить Telegram-бота на этом компьютере?\nКоманды бота, уведомления и напоминания перестанут работать, пока не включите снова.')) return; await browser.storage.local.set({ tgHere: on }); toast(on ? '🟢 Бот включён на этом компьютере' : '⚪ Бот выключен на этом компьютере'); }
       else if (a === 'upd') { b.classList.add('spin'); const r = await browser.runtime.sendMessage({ dhUpdate: true }).catch((er) => ({ text: er.message })); b.classList.remove('spin'); dhUpdToast(document, r); }
-      else if (a) window.__mncDash && window.__mncDash.toggle(a);
+      else if (a) window.__mncDash && window.__mncDash.toggle(a,b);
     });
     new MutationObserver(mark).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
     dhNewsDot(bar.querySelector('[data-a="news"]'));
