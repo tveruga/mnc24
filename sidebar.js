@@ -28,7 +28,15 @@ function applyZoom() {
 applyZoom();
 document.querySelectorAll('[data-z]').forEach((b) => b.onclick = () => { zoom += b.dataset.z === '+' ? 0.05 : -0.05; applyZoom(); });
 document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => {
-  try { crm.contentWindow.postMessage({ dirHelper: 'toggle', mode: b.dataset.mode }, BASE); } catch (e) {}
+  try {
+    const rect=b.getBoundingClientRect(),iframe=crm.getBoundingClientRect();
+    const scale=zoom||1;
+    const anchor={
+      x:(rect.left+rect.width/2-iframe.left)/scale,
+      y:(rect.top+rect.height/2-iframe.top)/scale
+    };
+    crm.contentWindow.postMessage({dirHelper:'toggle',mode:b.dataset.mode,anchor},BASE);
+  }catch(e){}
 });
 const goList = document.querySelector('[data-go="list"]'); if (goList) goList.onclick = () => { crm.src = BASE + '/admin/domain/customer-request/index'; };
 const mapButton = document.getElementById('mapbtn');
