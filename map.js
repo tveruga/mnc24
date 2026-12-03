@@ -16,7 +16,7 @@
   const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
   const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
   const keyOf=r=>norm(addressQuery(r));
-  const CACHE_KEY='dhAutoMapCacheV3';
+  const CACHE_KEY='dhAutoMapCacheV4';
   const CITY_ZONES=[
     {re:/красноярск/i,center:[56.012,92.872],zoom:10.65,bbox:[92.15,55.55,94.08,56.6]},
     {re:/ачинск/i,center:[56.269,90.495],zoom:11,bbox:[90.2,56.10,90.83,56.48]},
@@ -137,7 +137,7 @@
         b.type='button';
         b.innerHTML='<span class="line"><span>№'+esc(row.id)+'</span><span class="tag '+(row.kind==='master'?'master':'')+'">'+esc(row.status)+'</span></span>'+
           '<div class="addr">'+esc(row.kind==='master'?row.master+' · '+row.address:row.address||'Адрес не указан')+'</div>'+
-          '<div class="sub">'+esc(row.time||'')+' · '+(good(state.manual[keyOf(row)])?'✓ вручную':coords(row)?'✓ на карте':!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
+          '<div class="sub">'+esc(row.time||'')+' · '+(good(state.manual[keyOf(row)])?'✓ вручную':coords(row)?(coords(row).approximate?'≈ улица':'✓ дом'):!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
         b.onclick=()=>select(row.id);
         root.append(b);
       }
@@ -172,7 +172,7 @@
       };
       area.append(retry);
     }
-    else if(pos.approximate)area.append(make('div','warning','Положение приблизительное: сервис нашёл улицу или объект, но не подтвердил точный дом.'));
+    else if(pos.approximate)area.append(make('div','warning','ПРИБЛИЗИТЕЛЬНАЯ ТОЧКА: найдена только улица, не дом. Расстояние до мастера может быть неточным. Уточни точку кнопкой «Исправить точку».'));
     else area.append(make('p','',good(state.manual[keyOf(r)])?'Точка сохранена вручную.':'Координаты дома подтверждены автоматически.'));
     const positionRow=make('div');positionRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;';
     const correction=make('button','','🎯 Исправить точку');correction.type='button';
@@ -198,11 +198,11 @@
     if(r.kind==='new'&&pos){
       const close=nearest(r);
       if(close.length){
-        area.append(make('p','','Ближайшие мастера по адресам их заказов (по прямой):'));
+        area.append(make('p','','Ближайшие мастера по адресам заказов (≈ если точка определена лишь по улице):'));
         for(const [i,t]of close.slice(0,6).entries()){
           const bar=make('div','near'),left=make('div');
           left.append(make('strong','',(i+1)+'. '+t.r.master),make('small','',t.r.address+' · '+t.r.status));
-          bar.append(left,make('b','',fmtKm(t.km)));area.append(bar);
+          bar.append(left,make('b','',((pos.approximate||t.c.approximate)?'≈ ':'')+fmtKm(t.km)));area.append(bar);
         }
       } else area.append(make('p','','Пока нет координат активных заказов мастеров.'));
     }
@@ -251,6 +251,31 @@
     if(branch&&place&&toLatin(place)===toLatin(branch))score+=3;
     return {score,lat,lon,approximate:false,verified:true};
   }
+  // When OSM does not know a building, show the matching street only
+  // as an explicitly APPROXIMATE point. Never substitute the city centre,
+  // a similarly named street in another settlement, or a different house.
+  function scoreStreet(feature,row,street){
+    const p=feature?.properties||{},c=feature?.geometry?.coordinates;
+    if(!Array.isArray(c)||!Number.isFinite(c[0])||!Number.isFinite(c[1]))return null;
+    if(p.countrycode && norm(p.countrycode)!=='ru')return null;
+    if(p.housenumber)return null; // a different building is not street evidence
+    const zone=zoneFor(row.city||state.city),[lon,lat]=c;
+    if(zone && (lon<zone.bbox[0]||lon>zone.bbox[2]||lat<zone.bbox[1]||lat>zone.bbox[3]))return null;
+    const expected=streetTokens(street),actual=streetTokens(p.street||p.name||'');
+    if(!expected.length||!expected.every(word=>actual.includes(word)))return null;
+    const requestedType=streetType(street),resultType=streetType(p.street||p.name||'');
+    if(requestedType&&resultType&&requestedType!==resultType)return null;
+    // Do not mistake Lenin Street in a nearby village for Lenin Street
+    // in the selected Krasnoyarsk branch.
+    const city=norm(row.city||state.city),place=norm(p.city||p.locality||'');
+    const address=norm(row.address||'');
+    if(!place || (city && toLatin(place)!==toLatin(city) &&
+        !toLatin(place).includes(toLatin(city)) &&
+        !toLatin(address).includes(toLatin(place))))return null;
+    const isRoad=p.osm_key==='highway'||p.type==='street';
+    return {score:8+(isRoad?4:0),lat,lon,approximate:true,
+      verified:true,quality:'street'};
+  }
   async function photonRequest(endpoint,params,controller){
     state.attempted++;
     // Browser extension background has explicit Photon host permission and can
@@ -268,13 +293,15 @@
       const requests=[];
       if(city&&parsed.street&&parsed.house){
         requests.push({endpoint:'structured',params:{
-          city,street:parsed.street,housenumber:parsed.house,countrycode:'RU',limit:'5',...focus
+          city,street:parsed.street,housenumber:parsed.house,countrycode:'RU',
+          limit:'7',...focus
         }});
       }
       requests.push({endpoint:'api',params:{
         q:[parsed.street,parsed.house,city,'Россия'].filter(Boolean).join(' '),
-        countrycode:'RU',limit:'7',...focus
+        countrycode:'RU',limit:'10',...focus
       }});
+      let fallback=null;
       for(let i=0;i<requests.length;i++){
         const req=requests[i];
         let features=[];
@@ -284,11 +311,19 @@
           if(i===0&&requests.length>1&&/HTTP 400|HTTP 404|HTTP 405/.test(e.message))continue;
           throw e;
         }
+        // Exact house match always wins. Carry the verification bit all the
+        // way to local cache: otherwise coords() silently drops every result.
         const best=features.map(f=>scoreResult(f,r,parsed.street,parsed.house))
           .filter(Boolean).sort((a,b)=>b.score-a.score)[0];
-        if(best&&best.score>=6)return {lat:best.lat,lon:best.lon,approximate:best.approximate,at:Date.now()};
+        if(best&&best.score>=6)return {lat:best.lat,lon:best.lon,
+          approximate:false,verified:true,quality:'house',at:Date.now()};
+        const street=features.map(f=>scoreStreet(f,r,parsed.street))
+          .filter(Boolean).sort((a,b)=>b.score-a.score)[0];
+        if(street&&(!fallback||street.score>fallback.score))fallback=street;
         if(i+1<requests.length)await new Promise(ok=>setTimeout(ok,1600));
       }
+      if(fallback)return {lat:fallback.lat,lon:fallback.lon,
+        approximate:true,verified:true,quality:'street',at:Date.now()};
       return {miss:true,at:Date.now()};
     }finally{clearTimeout(timer);}
   }
