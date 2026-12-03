@@ -51,6 +51,6 @@ assert.equal(accept({city:'Красноярск',street:'улица 60 лет О
 assert(host.includes("map.getSource('dh-points').setData"),'render native GeoJSON layers');
 assert(!host.includes('new maplibregl.Marker'),'never recreate HTML markers on every update');
 assert(host.includes("m.type==='pick'"),'support local manual correction');
-assert(main.includes("const CACHE_KEY='dhAutoMapCacheV3'"),'invalidate old approximate cache');
+assert(main.includes("const CACHE_KEY='dhAutoMapCacheV4'"),'invalidate old approximate cache');
 assert(main.includes('select(state.selected,false)'),'no auto-pan during geocode updates');
 console.log('Map stability/geocoding regression tests passed');
