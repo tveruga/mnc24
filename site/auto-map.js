@@ -55,12 +55,16 @@
         label:kind==='master'?String(raw.name||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,64):''
       };
       next.set(p.id,p);
-      if(next.size>=250)break;
+      if(next.size>=(data.mode==='ads'?1500:250))break;
     }
     orders=[...next.values()];
     // GeoJSON circles are placed by MapLibre's own renderer and stay fixed
     // to geocoordinates during pan/zoom. Do not remove/recreate DOM markers.
     map.getSource('dh-points').setData(collection(orders.map(nativePoint)));
+    // Separate advertising mode: density heatmap. Regular dispatch map never
+    // enables this layer or changes its pins/labels.
+    map.setLayoutProperty('dh-ads-heat','visibility',
+      data.mode==='ads' && data.heat!==false?'visible':'none');
     currentNearest=(Array.isArray(data.nearest)?data.nearest:[]).map(String);
     setSelected(data.selected);
     if(data.fit)fit();
@@ -75,6 +79,18 @@
   function addLayers(){
     map.addSource('dh-points',{type:'geojson',data:EMPTY});
     map.addSource('dh-lines',{type:'geojson',data:EMPTY});
+    map.addLayer({id:'dh-ads-heat',type:'heatmap',source:'dh-points',
+      layout:{visibility:'none'},
+      paint:{
+        'heatmap-weight':1,
+        'heatmap-intensity':['interpolate',['linear'],['zoom'],8,0.65,14,1.3],
+        'heatmap-radius':['interpolate',['linear'],['zoom'],8,17,14,42],
+        'heatmap-opacity':0.65,
+        'heatmap-color':['interpolate',['linear'],['heatmap-density'],
+          0,'rgba(250,204,21,0)',0.15,'rgba(250,204,21,0.25)',
+          0.4,'rgba(249,115,22,0.55)',0.75,'rgba(234,88,12,0.75)',
+          1,'rgba(185,28,28,0.9)']
+      }});
     map.addLayer({id:'dh-lines-layer',type:'line',source:'dh-lines',
       layout:{'line-join':'round','line-cap':'round'},
       paint:{'line-color':'#bd6b14','line-width':3,'line-opacity':.8,'line-dasharray':[2,1.5]}});
