@@ -5,7 +5,7 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const HOST='https://tveruga.github.io';
-  const MAP_URL=HOST+'/mnc24/auto-map.html?v=5';
+  const MAP_URL=HOST+'/mnc24/auto-map.html?v=6';
   const frame=$('autoFrame');
   const state={
     orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
@@ -119,7 +119,8 @@
     state.markerCount=pts.length;
     const selected=state.orders.find(r=>r.id===state.selected);
     send('draw',{points:pts,selected:state.selected,
-      nearest:selected?nearest(selected).slice(0,3).map(x=>x.r.id):[],
+      // Only a manually selected NEW job connects to nearby master orders.
+      nearest:selected?.kind==='new'?nearest(selected).slice(0,3).map(x=>x.r.id):[],
       fit,center,focus});
   }
   function render(){
@@ -140,11 +141,20 @@
         b.innerHTML='<span class="line"><span>№'+esc(row.id)+'</span><span class="tag '+(row.kind==='master'?'master':'')+'">'+esc(row.status)+'</span></span>'+
           '<div class="addr">'+esc(row.kind==='master'?row.master+' · '+row.address:row.address||'Адрес не указан')+'</div>'+
           '<div class="sub">'+esc(row.time||'')+' · '+(good(state.manual[keyOf(row)])?'✓ вручную':coords(row)?(coords(row).approximate?'≈ улица':'✓ дом'):!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
-        b.onclick=()=>select(row.id);
+        b.onclick=()=>row.id===state.selected?clearSelection():select(row.id);
         root.append(b);
       }
       if(!rows.length)root.append(make('div','empty-list',id==='newList'?'Сегодня ожидающих заявок нет.':'Нет активных заказов мастеров.'));
     }
+  }
+  function clearSelection(){
+    if(!state.selected)return;
+    state.selected='';
+    render();
+    draw({focus:false});
+    const area=$('details');area.replaceChildren();
+    area.append(make('h3','','Выбери новую заявку'));
+    area.append(make('p','','Пунктир к ближайшим мастерам появится после нажатия на ожидающую заявку.'));
   }
   function select(id,focus=true){
     const r=state.orders.find(x=>x.id===String(id));if(!r)return;
@@ -220,7 +230,7 @@
       render();setCityView();draw();
       if(state.selected){
         if(state.orders.some(x=>x.id===state.selected))select(state.selected,false);
-        else{state.selected='';$('details').replaceChildren(make('h3','','Заявка исчезла из актуального списка'));}
+        else{clearSelection();$('details').replaceChildren(make('h3','','Заявка исчезла из актуального списка'));}
       }
       if(state.partial)note('Не все страницы CRM были прочитаны. Некоторые занятые мастера могут отсутствовать.');
       else note('');
@@ -394,7 +404,12 @@
       }).catch(e=>note('Не удалось сохранить точку: '+e.message));
     }
     if(msg.type==='error')mapMsg(msg.message||'Не удалось открыть карту');
-    if(msg.type==='click'&&/^\d+$/.test(String(msg.id)))select(String(msg.id));
+    if(msg.type==='click'&&/^\d+$/.test(String(msg.id))){
+      const id=String(msg.id);
+      if(id===state.selected)clearSelection();
+      else select(id);
+    }
+    if(msg.type==='clear')clearSelection();
   });
   async function enable(){
     state.consent=true;
