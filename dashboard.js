@@ -1201,7 +1201,22 @@ function adSection(name, src, opts) {
 }
 // География обращений — в самом низу вкладки «Реклама».
 function adGeoSection() {
-  const src=browser.runtime.getURL('ads-map.html');
+  // Optional cross-check against the *same* CRM «Отчёт по РК» displayed above.
+  // Never substitute the report total for actual geolocated lead records.
+  const countFromReport=raw=>{
+    if(!raw||raw.partial)return null;
+    const A=adAnalyze(raw);
+    if(!A)return null;
+    const candidates=A.metrics.filter(m=>/^(?:свои|свои заявки|наши|наши заявки|собственные заявки)$/i.test(String(m.h).trim()));
+    const found=candidates.length===1?Number(A.totals[candidates[0].h]):NaN;
+    return Number.isInteger(found)&&found>=0?found:null;
+  };
+  const expectedCurrent=ADS?.rk?.cur?countFromReport(ADS.rk.cur):null;
+  const expectedPrevious=ADS?.rk?.prev?countFromReport(ADS.rk.prev):null;
+  const url=new URL(browser.runtime.getURL('ads-map.html'));
+  if(expectedCurrent!==null)url.searchParams.set('rkCurrent',String(expectedCurrent));
+  if(expectedPrevious!==null)url.searchParams.set('rkPrevious',String(expectedPrevious));
+  const src=url.href;
   return `<h2 class="sec">Карта своей рекламы · география заявок</h2>
     <div class="card dh-ads-geo-card">
       <iframe class="dh-ads-geo-frame" title="Карта заявок из своей рекламы за текущий и прошлый месяц"
