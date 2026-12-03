@@ -14,7 +14,8 @@ jobs:
           node-version: '20'
       - name: Validate JavaScript and map wiring
         run: |
-          for f in *.js site/*.js; do node --check "$f"; done
+          for f in *.js site/*.js .tools/test-map-geocode.js; do node --check "$f"; done
+          node .tools/test-map-geocode.js
           python3 - <<'PY'
           import json, pathlib, re
           root=pathlib.Path('.')
@@ -49,7 +50,10 @@ jobs:
           assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
           host=(root/'site/auto-map.js').read_text()
           assert 'tiles.openfreemap.org/styles/liberty' in host
-          assert 'maplibregl.Marker' in host
+          assert "map.getSource('dh-points').setData" in host
+          assert 'new maplibregl.Marker' not in host
+          assert "m.type==='pick'" in host
+          assert 'dhAutoMapCacheV3' in js
           assert 'id="city"' not in html and "dhYandexCity" not in js
           assert "dhMapBranchCity" in (root/'tg.js').read_text()
           assert "waiting(st) && isToday(r.time)" in (root/'tg.js').read_text()
