@@ -367,9 +367,10 @@ async function load(offset=state.offset){
       (!data.filterApplied?' · ФИЛЬТР МЕСЯЦА НЕ ПОДТВЕРЖДЁН':''),
       data.partial);
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
-    if(!data.complete)probeHistory();
+
   }catch(e){if(generation===state.generation)status('Ошибка CRM: '+(e.message||e),true);}
-  finally{if(generation===state.generation){b.disabled=false;state.loading=false;}}
+  finally{if(generation===state.generation){b.disabled=false;state.loading=false;
+    if(state.lastScan&&!state.lastScan.complete)probeHistory();}}
 }
 // Show the *scan*, not an accidental early '8 leads' as the month total.
 browser.runtime.onMessage.addListener(message=>{
