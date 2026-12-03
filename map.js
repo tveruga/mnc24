@@ -10,7 +10,7 @@
   const state={
     orders:[],city:'',selected:'',consent:false,ready:false,hello:false,
     busy:false,geoBusy:false,cache:{},manual:{},checkedAt:0,partial:false,
-    markerCount:0,attempted:0,progress:'',geocodeError:'',viewCity:''
+    markerCount:0,attempted:0,progress:'',geocodeError:'',viewCity:'',picking:''
   };
   const n=s=>String(s??'').trim();
   const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
@@ -132,7 +132,7 @@
         b.type='button';
         b.innerHTML='<span class="line"><span>№'+esc(row.id)+'</span><span class="tag '+(row.kind==='master'?'master':'')+'">'+esc(row.status)+'</span></span>'+
           '<div class="addr">'+esc(row.kind==='master'?row.master+' · '+row.address:row.address||'Адрес не указан')+'</div>'+
-          '<div class="sub">'+esc(row.time||'')+' · '+(coords(row)?'✓ на карте':!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
+          '<div class="sub">'+esc(row.time||'')+' · '+(good(state.manual[keyOf(row)])?'✓ вручную':coords(row)?'✓ на карте':!n(row.address)?'⚠ нет адреса':state.cache[keyOf(row)]?.miss?'⚠ не найдено':state.geoBusy?'⌕ определяю':'⌕ ожидает поиска')+'</div>';
         b.onclick=()=>select(row.id);
         root.append(b);
       }
@@ -141,6 +141,9 @@
   }
   function select(id,focus=true){
     const r=state.orders.find(x=>x.id===String(id));if(!r)return;
+    if(state.picking&&state.picking!==String(id)){
+      state.picking='';send('pick',{enabled:false});
+    }
     state.selected=String(id);render();draw(focus?{center:r.id}:{});
     const area=$('details');area.replaceChildren();
     area.append(make('h3','',(r.kind==='new'?'Ожидающая заявка №':'Заказ мастера №')+r.id));
@@ -165,7 +168,28 @@
       area.append(retry);
     }
     else if(pos.approximate)area.append(make('div','warning','Положение приблизительное: сервис нашёл улицу или объект, но не подтвердил точный дом.'));
-    else area.append(make('p','','Координаты найдены автоматически.'));
+    else area.append(make('p','',good(state.manual[keyOf(r)])?'Точка сохранена вручную.':'Координаты дома подтверждены автоматически.'));
+    const positionRow=make('div');positionRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;';
+    const correction=make('button','','🎯 Исправить точку');correction.type='button';
+    correction.disabled=!state.ready;
+    correction.title='Выбрать точное место кликом на карте';
+    correction.onclick=()=>{
+      if(!state.ready){note('Карта ещё загружается.');return;}
+      state.picking=r.id;send('pick',{enabled:true});
+      note('Нажми на правильный дом на карте — точка для заявки №'+r.id+' будет сохранена локально.');
+    };
+    positionRow.append(correction);
+    if(good(state.manual[keyOf(r)])){
+      const reset=make('button','','Сбросить исправление');reset.type='button';
+      reset.onclick=async()=>{
+        delete state.manual[keyOf(r)];
+        await browser.storage.local.set({dhConstructorCoords:state.manual});
+        render();select(r.id,false);
+        note('Ручная поправка сброшена. Можно повторить автоматический поиск.');
+      };
+      positionRow.append(reset);
+    }
+    area.append(positionRow);
     if(r.kind==='new'&&pos){
       const close=nearest(r);
       if(close.length){
@@ -313,6 +337,19 @@
     if(msg.type==='ready'){
       state.ready=true;mapMsg('');setCityView();draw();
       if(state.consent)geocodeMissing().catch(er=>note('Ошибка поиска адресов: '+er.message));
+    }
+    if(msg.type==='picked'&&state.picking){
+      const id=state.picking;
+      state.picking='';
+      const r=state.orders.find(x=>x.id===id);
+      const lat=Number(msg.lat),lon=Number(msg.lon);
+      if(!r||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>85||Math.abs(lon)>180)return;
+      if(!confirm('Сохранить новую точку для заявки №'+r.id+'?'))return;
+      state.manual[keyOf(r)]={lat,lon,at:Date.now(),approximate:false};
+      browser.storage.local.set({dhConstructorCoords:state.manual}).then(()=>{
+        render();select(r.id,false);
+        note('Исправленная точка №'+r.id+' сохранена на этом компьютере.');
+      }).catch(e=>note('Не удалось сохранить точку: '+e.message));
     }
     if(msg.type==='error')mapMsg(msg.message||'Не удалось открыть карту');
     if(msg.type==='click'&&/^\d+$/.test(String(msg.id)))select(String(msg.id));
