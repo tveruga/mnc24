@@ -1717,8 +1717,3 @@ browser.runtime.onMessage.addListener(m => {
 });
 
 
-browser.runtime.onMessage.addListener(m => {
-  if(!m || m.dhMapOpen !== true) return;
-  return browser.tabs.create({url:browser.runtime.getURL('map.html')})
-    .then(tab=>({ok:true,id:tab.id})).catch(e=>({ok:false,err:e.message}));
-});
