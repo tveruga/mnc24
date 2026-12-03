@@ -10,6 +10,7 @@ const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consen
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
   generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
   dateFallback:0,fromLocal:0,missingLocal:0,missingLocalForPeriod:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
+  filterApplied:false,defaultTotal:0,filteredTotal:0,filterCandidates:0,filterAttempted:0,
   lastScan:null,expected:{0:null,'-1':null}};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
@@ -102,8 +103,11 @@ function audit(){
   const details=[
     'Скан CRM: '+(data.complete?'завершён':'НЕ ЗАВЕРШЁН'),
     'проверено '+(data.scanned||0)+' строк / '+(data.pages||0)+' стр.',
+    'список по умолчанию: '+(data.defaultTotal||data.total||'?'),
+    'фильтр месяца: '+(data.filterApplied?'ПРИМЕНЁН':'НЕ ПОДТВЕРЖДЁН')+
+      ' (вариантов '+(data.filterCandidates||0)+')',
     'пагинация '+(data.pagingDetected?('CRM '+(data.pagingKey||'')):'стандартная'),
-    'завершено: '+(data.finishReason||'нет'),
+    'завершено: '+(data.finishReason==='default-list-limited'?'CRM вернула ограниченный список':(data.finishReason||'нет')),
     'своих за месяц '+data.own,
     'по нужному месяцу '+(data.matched||0),
     'пусто «Создано (лок)» за месяц '+(data.missingLocalForPeriod||0),
@@ -124,13 +128,16 @@ function audit(){
 $('copyDiag').onclick=async()=>{
   const d=state.lastScan;
   const payload={
-    version:'ADS-GEO-SCAN-v4',period:state.period,reportOwn:state.expected[state.offset],
+    version:'ADS-GEO-SCAN-v5',period:state.period,reportOwn:state.expected[state.offset],
     scanComplete:d?.complete??null,finishReason:d?.finishReason??null,
     pages:d?.pages??null,scanned:d?.scanned??null,
     declaredTotal:d?.total??null,own:d?.own??null,matched:d?.matched??null,
     partners:d?.partners??null,unknown:d?.unknown??null,undated:d?.undated??null,
     dateFallback:d?.dateFallback??null,sourceMismatch:d?.sourceMismatch??null,
     noAddress:d?.noAddress??null,pagingKey:d?.pagingKey??null,
+    filterApplied:d?.filterApplied??null,filterCandidates:d?.filterCandidates??null,
+    filterAttempted:d?.filterAttempted??null,filterFields:d?.filterFields??[],
+    defaultTotal:d?.defaultTotal??null,filteredTotal:d?.filteredTotal??null,
     pagingDetected:d?.pagingDetected??null,missingLocal:d?.missingLocal??null,
     missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
     geolocated:state.orders.filter(r=>good(geocoded(r))).length
@@ -270,6 +277,9 @@ async function load(offset=state.offset){
     state.missingLocalForPeriod=data.missingLocalForPeriod||0;
     state.sourceMismatch=data.sourceMismatch||0;
     state.finishReason=data.finishReason||'';state.sorted=!!data.sorted;
+    state.filterApplied=!!data.filterApplied;state.defaultTotal=data.defaultTotal||0;
+    state.filteredTotal=data.filteredTotal||0;state.filterCandidates=data.filterCandidates||0;
+    state.filterAttempted=data.filterAttempted||0;
     state.lastScan=data;
     render();audit();
     const found=state.orders.filter(r=>good(geocoded(r))).length;
@@ -282,7 +292,8 @@ async function load(offset=state.offset){
       ' · неопределённых '+data.unknown+
       ' · без даты '+data.undated+
       ' · по запасной дате '+data.dateFallback+
-      (data.partial?' · НЕЛЬЗЯ СРАВНИВАТЬ С ИТОГОМ CRM':''),
+      (data.partial?' · НЕЛЬЗЯ СРАВНИВАТЬ С ИТОГОМ CRM':'')+
+      (!data.filterApplied?' · ФИЛЬТР МЕСЯЦА НЕ ПОДТВЕРЖДЁН':''),
       data.partial);
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
   }catch(e){if(generation===state.generation)status('Ошибка CRM: '+(e.message||e),true);}
