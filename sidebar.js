@@ -31,7 +31,7 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => {
   try { crm.contentWindow.postMessage({ dirHelper: 'toggle', mode: b.dataset.mode }, BASE); } catch (e) {}
 });
 const goList = document.querySelector('[data-go="list"]'); if (goList) goList.onclick = () => { crm.src = BASE + '/admin/domain/customer-request/index'; };
-document.getElementById('mapbtn').onclick = () => browser.tabs.create({url:browser.runtime.getURL('map.html')});
+document.getElementById('mapbtn').onclick = () => window.__dhMapOverlay();
 document.getElementById('tab').onclick = () => {
   let url = BASE + '/admin/domain/customer-request/index';
   try { url = crm.contentWindow.location.href; } catch (e) {}
