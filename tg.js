@@ -1846,77 +1846,126 @@ async function dhAdsMapOrders(offset) {
   if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
   const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
     ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
-  const ck=ym, cached=dhAdsMapCache.get(ck);
-  if(cached&&Date.now()-cached.at<4*60e3)return cached.result;
+  const ck='scan-v2:'+ym,cached=dhAdsMapCache.get(ck);
+  if(cached&&cached.result.complete&&Date.now()-cached.at<4*60e3)return cached.result;
   if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
   const task=(async()=>{
-    const seen=new Set(),orders=[],maxPages=100,groupSize=4;
+    // Previous algorithm stopped at 100 pages and assumed pages were sorted by
+    // "Создано (лок)". Real CRM can sort by another column: that silently loses
+    // most of last month's own applications. Never mark a capped scan as complete.
+    const seen=new Set(),orders=[],maxPages=600,groupSize=4,deadline=Date.now()+140000;
     let pages=0,partial=false,unknown=0,partners=0,undated=0,matched=0,
-      scanned=0,hasPartner=false,hasDate=false,hasAddress=false,
-      sortingDesc=true,lastEpoch=Infinity,olderStreak=0,finished=false,
-      dateField='',metaTotal=0;
-    for(let start=1;start<=maxPages&&!finished;start+=groupSize){
+      scanned=0,sortingDesc=false,lastEpoch=Infinity,olderStreak=0,
+      finished=false,finishReason='',dateField='',metaTotal=0,querySort='',
+      resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0;
+    let first=await dhFetchCountPage(1);
+    if(!first.rows.length)throw Error('CRM не вернула список заявок');
+    if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
+    if(!(first.dates.createdLocal||first.dates.created))throw Error('CRM не показывает дату заявки');
+    if(!first.heads.some(h=>/^адрес/i.test(h)))throw Error('CRM не показывает адрес заявки');
+    dateField=first.dates.createdLocal?'Создано (лок)':'Время заявки';
+    // Native date sorting, only when we can read the field from the CRM itself.
+    if(first.dateSort){
+      try{
+        const sorted=await dhFetchCountPage(1,first.dateSort);
+        if(sorted.rows.length && sorted.dates.partner &&
+            sorted.rows.some(r=>dhAdsDateParts(sorted.dates.createdLocal?r.createdLocal:r.created))){
+          first=sorted;querySort=sorted.dateSort||first.dateSort;
+          sortingDesc=true;
+        }
+      }catch(_){querySort='';sortingDesc=false;}
+    }
+    metaTotal=first.total||0;
+    let lastPageSize=first.rows.length;
+    const publish=()=>{
+      if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
+      browser.runtime.sendMessage({dhAdsMapProgress:{
+        period:ym,pages,scanned,own:orders.length,matched,unknown,undated,
+        total:metaTotal,sort:!!querySort
+      }}).catch(()=>{});
+    };
+    const process=(page,pageNo)=>{
+      pages++;
+      if(pageNo>1&&!page.rows.length){finished=true;finishReason='empty';return;}
+      if(pageNo===1)lastPageSize=page.rows.length;
+      let dated=0,older=0,newer=0,added=0;
+      for(const row of page.rows){
+        if(!row.id||seen.has(row.id))continue;
+        seen.add(row.id);added++;scanned++;
+        const raw=first.dates.createdLocal?row.createdLocal:row.created;
+        const d=dhAdsDateParts(raw);
+        if(!d){undated++;continue;}
+        dated++;
+        if(d.epoch>lastEpoch+60000)sortingConsistent=false;
+        lastEpoch=d.epoch;
+        sortObserved++;
+        if(d.ym<ym){older++;continue;}
+        if(d.ym>ym){newer++;continue;}
+        matched++;
+        if(row.partner===true){partners++;continue;}
+        if(row.partner===null){unknown++;continue;}
+        if(row.partner===false)orders.push({
+          id:String(row.id),address:String(row.address||'').slice(0,240),
+          city:String(row.city||'').slice(0,80),
+          date:String(raw||'').slice(0,48),
+          status:String(row.status||'').slice(0,80)
+        });
+      }
+      if(!added){duplicates++;}else duplicates=0;
+      if(dated && older===dated && newer===0 && querySort && sortingConsistent)
+        olderStreak++;
+      else olderStreak=0;
+      // Only safe when server explicitly sorted by *the same* date column
+      // and the chronological order was verified across observed records.
+      if(olderStreak>=5 && sortObserved>lastPageSize*2){
+        finished=true;finishReason='dated-sort';
+      }
+      // A repeated page is NOT success; warn instead of inventing 0 results.
+      if(duplicates>=3 && !finished){
+        partial=true;finished=true;finishReason='repeated-pages';
+      }
+      if(metaTotal && seen.size>=metaTotal){
+        finished=true;finishReason='total';
+      }
+      if(page.rows.length<lastPageSize && !finished && !metaTotal){
+        finished=true;finishReason='last-short';
+      }
+    };
+    process(first,1);publish();
+    for(let start=2;start<=maxPages&&!finished;start+=groupSize){
+      if(Date.now()>deadline){partial=true;finishReason='time-limit';break;}
       const ids=Array.from({length:Math.min(groupSize,maxPages-start+1)},(_,i)=>start+i);
       const results=await Promise.all(ids.map(async id=>{
-        try{return await dhFetchCountPage(id);}
+        try{return await dhFetchCountPage(id,querySort);}
         catch(e){return {err:String(e&&e.message||e)};}
       }));
       for(let j=0;j<results.length;j++){
         const page=results[j],pageNo=ids[j];
-        if(page.err) {
-          if(!pages)throw Error('CRM: '+page.err);
-          partial=true;finished=true;break;
+        if(page.err){partial=true;finished=true;finishReason='crm-error';break;}
+        if(!page.rows.length){
+          finished=true;finishReason='empty';
+          // If the server advertised more rows, empty intermediate page
+          // suggests filtering/pagination is inconsistent.
+          if(metaTotal&&seen.size<metaTotal)partial=true;
+          break;
         }
-        if(!page.rows.length) {finished=true;break;}
-        pages++;
-        if(pageNo===1){
-          hasPartner=!!page.dates.partner;
-          hasDate=!!(page.dates.createdLocal||page.dates.created);
-          dateField=page.dates.createdLocal?'Создано (лок)':'Время заявки';
-          hasAddress=page.heads.some(h=>/^адрес/i.test(h));
-          metaTotal=page.total||0;
-          if(!hasPartner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
-          if(!hasDate)throw Error('CRM не показывает дату заявки');
-          if(!hasAddress)throw Error('CRM не показывает адрес заявки');
-        }
-        let older=0,dated=0,newer=0;
-        for(const row of page.rows){
-          if(!row.id||seen.has(row.id))continue;
-          seen.add(row.id);scanned++;
-          const d=dhAdsDateParts(page.dates.createdLocal?row.createdLocal:row.created);
-          if(!d){undated++;continue;}
-          dated++;
-          if(d.epoch>lastEpoch+60e3)sortingDesc=false;
-          lastEpoch=d.epoch;
-          if(d.ym<ym){older++;continue;}
-          if(d.ym>ym){newer++;continue;}
-          matched++;
-          if(row.partner===true){partners++;continue;}
-          if(row.partner===null){unknown++;continue;}
-          // Only confirmed «свои» by empty/non-partner column П.
-          if(row.partner===false)orders.push({
-            id:String(row.id),address:String(row.address||'').slice(0,240),
-            city:String(row.city||'').slice(0,80),
-            date:String(page.dates.createdLocal?row.createdLocal:row.created).slice(0,48),
-            status:String(row.status||'').slice(0,80)
-          });
-        }
-        if(older>0&&older===dated&&newer===0&&sortingDesc)olderStreak++;
-        else olderStreak=0;
-        // Only stop early after confirming descending chronological order across
-        // all encountered pages. Continue another fully older page for certainty.
-        if(olderStreak>=2) {finished=true;break;}
-        if(metaTotal && seen.size>=metaTotal){finished=true;break;}
-        if(pageNo===maxPages){partial=true;finished=true;break;}
+        process(page,pageNo);
+        if(pageNo===maxPages&&!finished){partial=true;finished=true;finishReason='page-limit';}
+        if(finished)break;
       }
+      publish();
     }
+    if(!finished && !partial){partial=true;finishReason='page-limit';}
     const branch=await dhMapBranchCity();
-    // Do not guess whether a record is ours if the CRM partner flag is unknown.
     for(const order of orders)if(!order.city)order.city=branch.city||'';
+    const complete=!partial&&(finishReason==='empty'||finishReason==='last-short'||finishReason==='total'||finishReason==='dated-sort');
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
-      own:orders.length,partners,unknown,undated,matched,scanned,pages,partial,
+      own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
+      complete,finishReason,total:metaTotal,sorted:!!querySort,
       checkedAt:Date.now()};
-    dhAdsMapCache.set(ck,{at:Date.now(),result});
+    // Never use a partial result as an authoritative count. Explicit force
+    // refresh can also bypass this memoized snapshot.
+    if(complete)dhAdsMapCache.set(ck,{at:Date.now(),result});
     return result;
   })().finally(()=>dhAdsMapTask.delete(ck));
   dhAdsMapTask.set(ck,task);
