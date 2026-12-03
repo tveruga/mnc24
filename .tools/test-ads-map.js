@@ -59,5 +59,38 @@ assert(html.includes('id="now"') && html.includes('id="prev"'), 'both month cont
 assert(ads.includes("dhAdsMap:'orders',offset"), 'month switch requests filtered CRM data');
 assert(ads.includes('browser.runtime.sendMessage({dhMapGeocode'), 'geocode address via privileged extension background');
 assert(host.includes("id:'dh-ads-heat'"), 'marketing heatmap is available');
+
+assert(tg.includes('maxPages=600'),'scanner must not silently stop at 100 pages');
+assert(tg.includes("finishReason='page-limit'"),'scan cap must be explicit');
+assert(tg.includes('dhAdsMapProgress'),'scan must publish live counts');
+{
+  const deepPages=150, pageSize=10, all=deepPages*pageSize;
+  let owned=0, num=200000;
+  const deepLoader=async page=>{
+    if(page>deepPages)return makePage([]);
+    const entries=[];
+    for(let i=0;i<pageSize;i++){
+      const target=(page<=8&&i===0)||(page>=110&&page<=121&&
+        (page<121||i<8));
+      if(target)owned++;
+      entries.push({
+        id:String(++num),
+        createdLocal:target?'12.11.2026 10:00':page%2?'01.12.2026 10:00':'10.10.2026 10:00',
+        partner:false,address:'Тестовая улица, '+i,city:'Красноярск',status:'Закрыта'
+      });
+    }
+    return {...makePage(entries),total:all};
+  };
+  const heavy=mk(deepLoader);
+  const x=await heavy.dhAdsMapOrders(-1);
+  assert.equal(owned,126,'fixture: 126 of 1500 are November own orders');
+  assert.equal(x.orders.length,126,
+    'Nov 126 own orders must be found even if only 8 are on first 100 pages');
+  assert.equal(x.pages,150);
+  assert.equal(x.partial,false);
+  assert.equal(x.complete,true);
+  assert.equal(x.scanned,1500);
+}
+
 assert(host.includes("data.mode==='ads'"), 'marketing heatmap does not impact dispatch map');
 console.log('PASS own/partner/unknown filter, current + previous month, bad dates, address data and heatmap');
