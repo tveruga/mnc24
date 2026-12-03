@@ -1,6 +1,6 @@
 /* DIR HELPER auto-map — MapLibre native GeoJSON layers.
-   Public page receives only coordinates, anonymous numeric order IDs and kind;
-   customer names, phone numbers and CRM addresses never enter this page. */
+   Public page receives anonymous numeric IDs, coordinates and assigned master
+   names solely for labels. Customer names, phones and addresses are NOT sent. */
 (() => {
   'use strict';
   const ORIGIN_RE=/^moz-extension:\/\/[a-z0-9-]+$/i;
@@ -13,7 +13,7 @@
   const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
     Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
   const collection=features=>({type:'FeatureCollection',features});
-  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind},
+  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind,label:p.label||''},
     geometry:{type:'Point',coordinates:[p.coords[1],p.coords[0]]}});
   function fit(){
     if(!map||!orders.length)return;
@@ -47,8 +47,12 @@
     const next=new Map();
     for(const raw of Array.isArray(data.points)?data.points:[]){
       if(!valid(raw))continue;
-      const p={id:String(raw.id),kind:raw.kind==='master'?'master':'new',
-        coords:[raw.coords[0],raw.coords[1]]};
+      const kind=raw.kind==='master'?'master':'new';
+      const p={
+        id:String(raw.id),kind,coords:[raw.coords[0],raw.coords[1]],
+        // Text is a MapLibre text-field value, never parsed as HTML.
+        label:kind==='master'?String(raw.name||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,64):''
+      };
       next.set(p.id,p);
       if(next.size>=250)break;
     }
@@ -88,16 +92,42 @@
         'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
     map.addLayer({id:'dh-centers',type:'circle',source:'dh-points',
       paint:{'circle-radius':2.5,'circle-color':'#ffffff'}});
-    const pick=e=>{
+    // Stable labels above BLUE master markers, using native map symbol glyphs.
+    // Always track the same geographic point during dragging and zooming.
+    map.addLayer({id:'dh-master-labels',type:'symbol',source:'dh-points',
+      filter:['==',['get','kind'],'master'],
+      layout:{
+        'text-field':['get','label'],
+        'text-font':['Noto Sans Regular'],
+        'text-size':12,
+        'text-anchor':'bottom',
+        'text-offset':[0,-1.35],
+        'text-max-width':16,
+        'text-line-height':1.15,
+        'text-allow-overlap':true,
+        'text-ignore-placement':true,
+        'text-rotation-alignment':'viewport',
+        'text-pitch-alignment':'viewport'
+      },
+      paint:{
+        'text-color':'#183d68','text-halo-color':'#ffffff',
+        'text-halo-width':2,'text-halo-blur':0.4
+      }
+    });
+    // One map click handler prevents duplicate selection when a label
+    // overlaps its blue marker and both layers are hit by the same click.
+    map.on('click',e=>{
       if(pickMode)return;
-      const obj=e.features&&e.features[0];
+      const results=map.queryRenderedFeatures(e.point,{layers:[
+        'dh-master-labels','dh-master','dh-new'
+      ]});
+      const obj=results[0];
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
         send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
-    };
-    for(const layer of ['dh-new','dh-master']){
-      map.on('click',layer,pick);
-      map.on('mouseenter',layer,()=>{map.getCanvas().style.cursor='pointer';});
-      map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor='';});
+    });
+    for(const layer of ['dh-new','dh-master','dh-master-labels']){
+      map.on('mouseenter',layer,()=>{if(!pickMode)map.getCanvas().style.cursor='pointer';});
+      map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor=pickMode?'crosshair':'';});
     }
   }
   try{
