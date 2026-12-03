@@ -1846,7 +1846,7 @@ async function dhAdsMapOrders(offset) {
   if(![0,-1].includes(offset))throw Error('Разрешены только текущий и прошлый месяц');
   const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1),
     ym=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
-  const ck='scan-v2:'+ym,cached=dhAdsMapCache.get(ck);
+  const ck='scan-v3:'+ym,cached=dhAdsMapCache.get(ck);
   if(cached&&cached.result.complete&&Date.now()-cached.at<4*60e3)return cached.result;
   if(dhAdsMapTask.has(ck))return dhAdsMapTask.get(ck);
   const task=(async()=>{
@@ -1857,19 +1857,20 @@ async function dhAdsMapOrders(offset) {
     let pages=0,partial=false,unknown=0,partners=0,undated=0,matched=0,
       scanned=0,sortingDesc=false,lastEpoch=Infinity,olderStreak=0,
       finished=false,finishReason='',dateField='',metaTotal=0,querySort='',
-      resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0;
+      resultPage=null,sortingConsistent=true,sortObserved=0,duplicates=0,
+      dateFallback=0,fromLocal=0,noAddress=0,scannedWithDate=0,sourceMismatch=0;
     let first=await dhFetchCountPage(1);
     if(!first.rows.length)throw Error('CRM не вернула список заявок');
     if(!first.dates.partner)throw Error('CRM не показывает колонку «П»: нельзя подтвердить СВОИ заявки');
     if(!(first.dates.createdLocal||first.dates.created))throw Error('CRM не показывает дату заявки');
     if(!first.heads.some(h=>/^адрес/i.test(h)))throw Error('CRM не показывает адрес заявки');
-    dateField=first.dates.createdLocal?'Создано (лок)':'Время заявки';
+    dateField=first.dates.createdLocal?'Создано (лок), резерв: Время заявки':'Время заявки';
     // Native date sorting, only when we can read the field from the CRM itself.
     if(first.dateSort){
       try{
         const sorted=await dhFetchCountPage(1,first.dateSort);
         if(sorted.rows.length && sorted.dates.partner &&
-            sorted.rows.some(r=>dhAdsDateParts(sorted.dates.createdLocal?r.createdLocal:r.created))){
+            sorted.rows.some(r=>dhAdsDateParts(r.createdLocal)||dhAdsDateParts(r.created))){
           first=sorted;querySort=sorted.dateSort||first.dateSort;
           sortingDesc=true;
         }
@@ -1881,6 +1882,7 @@ async function dhAdsMapOrders(offset) {
       if(typeof browser==='undefined'||!browser.runtime?.sendMessage)return;
       browser.runtime.sendMessage({dhAdsMapProgress:{
         period:ym,pages,scanned,own:orders.length,matched,unknown,undated,
+        fallback:dateFallback,fromLocal,sourceMismatch,partners,noAddress,
         total:metaTotal,sort:!!querySort
       }}).catch(()=>{});
     };
@@ -1892,9 +1894,17 @@ async function dhAdsMapOrders(offset) {
       for(const row of page.rows){
         if(!row.id||seen.has(row.id))continue;
         seen.add(row.id);added++;scanned++;
-        const raw=first.dates.createdLocal?row.createdLocal:row.created;
-        const d=dhAdsDateParts(raw);
+        // Per-row fallback is essential: CRM exposes «Создано (лок)» as a
+        // column but its value can be empty in older/closed orders.
+        // Previously all such rows disappeared from the chosen month.
+        const local=dhAdsDateParts(row.createdLocal);
+        const crm=dhAdsDateParts(row.created);
+        const d=local||crm;
+        const raw=local?row.createdLocal:row.created;
         if(!d){undated++;continue;}
+        if(local){fromLocal++;if(crm&&crm.ym!==local.ym)sourceMismatch++;}
+        else {dateFallback++;}
+        scannedWithDate++;
         dated++;
         if(d.epoch>lastEpoch+60000)sortingConsistent=false;
         lastEpoch=d.epoch;
@@ -1904,12 +1914,15 @@ async function dhAdsMapOrders(offset) {
         matched++;
         if(row.partner===true){partners++;continue;}
         if(row.partner===null){unknown++;continue;}
-        if(row.partner===false)orders.push({
+        if(row.partner===false){
+          if(!String(row.address||'').trim())noAddress++;
+          orders.push({
           id:String(row.id),address:String(row.address||'').slice(0,240),
           city:String(row.city||'').slice(0,80),
           date:String(raw||'').slice(0,48),
           status:String(row.status||'').slice(0,80)
-        });
+          });
+        }
       }
       if(!added){duplicates++;}else duplicates=0;
       if(dated && older===dated && newer===0 && querySort && sortingConsistent)
@@ -1961,7 +1974,8 @@ async function dhAdsMapOrders(offset) {
     const complete=!partial&&(finishReason==='empty'||finishReason==='last-short'||finishReason==='total'||finishReason==='dated-sort');
     const result={ok:true,period:ym,orders,city:branch.city,source:dateField,
       own:orders.length,partners,unknown,undated,matched,scanned,pages,partial:!complete,
-      complete,finishReason,total:metaTotal,sorted:!!querySort,
+      dateFallback,fromLocal,noAddress,sourceMismatch,scannedWithDate,
+      complete,finishReason,total:metaTotal,sorted:!!querySort,scanVersion:3,
       checkedAt:Date.now()};
     // Never use a partial result as an authoritative count. Explicit force
     // refresh can also bypass this memoized snapshot.
