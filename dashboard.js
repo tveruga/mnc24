@@ -7,6 +7,47 @@ if (window !== window.top) { let p = false; try { p = window.parent.location.hos
 const BASE = location.origin;
 const CITY_REPORT = BASE + '/admin/domain/report-city-complex/index?city=3';
 let ROOT = null, view = null;
+let dhDashAnimation = null, dhDashClosing = false, dhDashOrigin = '50% 50%';
+function dhDashAnchor(trigger) {
+  if(!ROOT || !trigger)return '50% 50%';
+  let p=null;
+  if(typeof trigger.getBoundingClientRect==='function'){
+    const r=trigger.getBoundingClientRect();
+    if(r.width>0 && r.height>0)p={x:r.left+r.width/2,y:r.top+r.height/2};
+  }else if(Number.isFinite(trigger.x)&&Number.isFinite(trigger.y)){
+    p={x:trigger.x,y:trigger.y};
+  }
+  if(!p)return '50% 50%';
+  const bounds=ROOT.getBoundingClientRect();
+  return (p.x-bounds.left).toFixed(1)+'px '+(p.y-bounds.top).toFixed(1)+'px';
+}
+function dhDashMotion(reverse, done) {
+  if(dhDashAnimation){
+    dhDashAnimation.onfinish=null;
+    dhDashAnimation.oncancel=null;
+    dhDashAnimation.cancel();
+    dhDashAnimation=null;
+  }
+  if(!ROOT || typeof dhGenie!=='function'){
+    if(typeof done==='function')done();
+    return;
+  }
+  const motion=dhGenie(ROOT,reverse,dhDashOrigin);
+  dhDashAnimation=motion;
+  motion.onfinish=()=>{
+    if(dhDashAnimation!==motion)return;
+    motion.cancel();dhDashAnimation=null;
+    if(typeof done==='function')done();
+  };
+}
+function dhDashTabMotion(){
+  if(!view||typeof view.animate!=='function')return;
+  if(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  view.animate([
+    {opacity:.55,transform:'translate3d(0,8px,0)'},
+    {opacity:1,transform:'translate3d(0,0,0)'}
+  ],{duration:250,easing:'cubic-bezier(.18,.84,.24,1)'});
+}
 const $ = (s) => ROOT.querySelector(s);
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
@@ -1399,9 +1440,20 @@ async function load(force) {
   }
 }
 
-function open(mode) {
+function open(mode, trigger) {
   mode = mode || 'an';
-  if (document.getElementById('mnc-dash')) { if (MODE !== mode) { MODE = mode; setMode(); safeLoad(); } return; }
+  if (ROOT) {
+    if(dhDashClosing){
+      dhDashClosing=false;
+      dhDashOrigin=dhDashAnchor(trigger);
+      dhDashMotion(false);
+      document.addEventListener('keydown',onKey);
+    }
+    if(MODE!==mode){
+      MODE=mode;setMode();safeLoad();dhDashTabMotion();
+    }
+    return;
+  }
   MODE = mode;
   ROOT = document.createElement('div'); ROOT.id = 'mnc-dash';
   ROOT.innerHTML = `<div class="top">
@@ -1418,8 +1470,9 @@ function open(mode) {
   if (!document.getElementById('mnc-tip')) { const tp = document.createElement('div'); tp.id = 'mnc-tip'; document.body.appendChild(tp); }
   view = $('#view');
   setMode();
-  ROOT.getBoundingClientRect();
-  requestAnimationFrame(() => requestAnimationFrame(() => ROOT.classList.add('on')));
+  ROOT.classList.add('on');
+  dhDashOrigin=dhDashAnchor(trigger);
+  dhDashMotion(false);
   ROOT.querySelectorAll('#period button').forEach((b) => b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); PERIOD = b.dataset.p; ROOT.querySelectorAll('#period button').forEach((x) => x.classList.toggle('on', x === b)); safeLoad(); });
   $('#reload').onclick = () => { if (MODE === 'zp') { SALARY = null; SALARY_ERR = ''; TURN_RANK = null; } safeLoad(true); };
   $('#wide').onclick = () => { ROOT.classList.toggle('wide'); setTimeout(() => { if (MODE === 'zp') renderSalary(); else if (MODE === 'ad') renderAds(); else if (MODE === 'rt') renderRating(); else if (STATE) render(); }, 420); };
@@ -1458,12 +1511,16 @@ function showErr(e) {
 }
 function onKey(e) { if (e.key === 'Escape') close(); }
 function close() {
-  if (!ROOT) return;
-  const r = ROOT; r.classList.remove('on'); document.removeEventListener('keydown', onKey);
-  const tp = document.getElementById('mnc-tip'); if (tp) tp.style.opacity = 0;
+  if(!ROOT||dhDashClosing)return;
+  const r=ROOT;dhDashClosing=true;
+  document.removeEventListener('keydown',onKey);
+  const tp=document.getElementById('mnc-tip');if(tp)tp.style.opacity=0;
   loadSeq++;
-  if (!refreshing) { abortFrames(); INFLIGHT.clear(); }
-  setTimeout(() => r.remove(), 450); ROOT = null;
+  if(!refreshing){abortFrames();INFLIGHT.clear();}
+  dhDashMotion(true,()=>{
+    if(ROOT!==r||!dhDashClosing)return;
+    r.remove();ROOT=null;view=null;dhDashClosing=false;
+  });
 }
 let refreshing = false;
 async function refreshAll() {
@@ -1588,5 +1645,5 @@ async function masterStat(a) {
       `Место среди мастеров: ${place} из ${all.length}` };
   } catch (e) { return { err: e.message }; }
 }
-window.__mncDash = { masterStat, dayTurn, todayMasterReport, tgText, refreshAll, open, close, toggle: (mode) => { mode = mode || 'an'; if (document.getElementById('mnc-dash') && MODE === mode) close(); else open(mode); } };
+window.__mncDash = { masterStat, dayTurn, todayMasterReport, tgText, refreshAll, open, close, toggle: (mode, trigger) => { mode = mode || 'an'; if (ROOT && !dhDashClosing && MODE === mode) close(); else open(mode, trigger); } };
 })();
