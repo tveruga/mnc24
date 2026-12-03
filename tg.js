@@ -1675,3 +1675,41 @@ browser.runtime.onMessage.addListener(m=>{
   };
   return run().catch(e=>({ok:false,err:e.message}));
 });
+
+
+// Карта диспетчера: только заявки, адрес, статус и назначенный мастер.
+// Запрашивается по клику в карте; данные клиентов и телефоны не передаются.
+async function dhMapOrders() {
+  const all=[], seen=new Set(), maxPages=12;
+  let pages=0, partial=false;
+  for(let page=1; page<=maxPages; page++) {
+    let rows;
+    try { rows=await listRows(page); }
+    catch(e){ if(!pages) throw e; partial=true; break; }
+    if(!rows.length) { if(!pages) throw new Error('В CRM не обнаружен список заявок. Проверьте авторизацию.'); break; }
+    const fresh=rows.filter(r=>r.id && !seen.has(r.id));
+    if(!fresh.length) break;
+    pages++;
+    fresh.forEach(r=>{seen.add(r.id);all.push(r);});
+    if(page===maxPages && rows.length>=20) partial=true;
+  }
+  const status=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+  const waiting=s=>/^(ожидает|новая|не назначена|создана)(\s|$)/i.test(s);
+  const busy=s=>/^в (работе|пути)(\s|$)/i.test(s);
+  const orders=all.filter(r=>{
+    const st=status(r.st);
+    return (waiting(st) && !r.master) || (busy(st) && !!r.master);
+  }).map(r=>({
+    id:String(r.id),status:String(r.st||'').slice(0,80),
+    address:String(r.addr||'').slice(0,240),
+    master:String(r.master||'').slice(0,100),
+    type:String(r.type||'').slice(0,90),
+    time:String(r.time||'').slice(0,48),
+    kind:busy(status(r.st))?'master':'new'
+  }));
+  return {ok:true,orders,scanned:all.length,pages,partial,checkedAt:Date.now()};
+}
+browser.runtime.onMessage.addListener(m => {
+  if(!m || m.dhDispatchMap!=='orders') return;
+  return dhMapOrders().catch(e=>({ok:false,err:String(e&&e.message||e)}));
+});
