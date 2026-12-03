@@ -962,7 +962,84 @@ function dhCountPageLink(doc, rootUrl) {
   }
   return null;
 }
-async function dhFetchCountPage(page, sortQuery = '', paging = null) {
+// Read the *actual* month filter fields exposed by the CRM instead of
+// fetching its default (often restricted) /customer-request/index summary.
+// We never assume that the default 'из 37' represents the full month.
+function dhAdsMonthSearchOptions(doc,sourceUrl,ym) {
+  const match=String(ym||'').match(/^(\d{4})-(\d{2})$/);
+  if(!match)return [];
+  const yr=+match[1],mon=+match[2];
+  if(yr<2020||mon<1||mon>12)return [];
+  const first=new Date(yr,mon-1,1),last=new Date(yr,mon,0);
+  const two=x=>String(x).padStart(2,'0');
+  function fmt(date,sample) {
+    const d=two(date.getDate()),m=two(date.getMonth()+1),y=String(date.getFullYear());
+    if(/^\d{4}-\d\d-\d\d/.test(sample))return y+'-'+m+'-'+d;
+    if(/^\d{4}\.\d\d\.\d\d/.test(sample))return y+'.'+m+'.'+d;
+    if(/^\d{2}[./-]\d{2}[./-]\d{2}/.test(sample)) {
+      const delim=sample[2],year2=/^\d{2}[./-]\d{2}[./-]\d{2}(?!\d)/.test(sample);
+      return d+delim+m+delim+(year2?y.slice(2):y);
+    }
+    return d+'.'+m+'.'+y;
+  }
+  const candidates=[],seen=new Set(),base=new URL(sourceUrl);
+  const forms=[...doc.querySelectorAll('form')].filter(f=>{
+    const action=f.getAttribute('action')||sourceUrl;
+    try{const u=new URL(action,sourceUrl);
+      return u.origin===base.origin&&u.pathname===base.pathname&&
+        /^(get)?$/i.test(f.getAttribute('method')||'get');
+    }catch(_){return false;}
+  });
+  for(const form of forms) {
+    const fields=[...form.querySelectorAll('input[name], select[name]')]
+      .filter(el=>!el.disabled&&!/^(submit|button|file|password|checkbox|radio)$/i.test(el.type||''));
+    const dated=fields.map(el=>{
+      const name=String(el.name||''),label=String(el.getAttribute('placeholder')||'')+' '+String(el.id||'');
+      const value=String(el.value||'').trim();
+      const semantic=/date|time|period|range|created|calendar|время|дат|период/i.test(name+' '+label);
+      const full=/^(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})$/;
+      const range=/(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})\s*(?:-|–|—|по|to)\s*(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})/i;
+      return {el,name,value,semantic,full:full.test(value),range:range.test(value)};
+    }).filter(x=>x.semantic||x.full||x.range);
+    if(!dated.length)continue;
+    const url=new URL(form.getAttribute('action')||sourceUrl,sourceUrl);
+    // Keep existing filter choices (including selected city) and submit
+    // values using the real input names chosen by CRM.
+    for(const f of fields)if(f.name && !url.searchParams.has(f.name)){
+      const val=String(f.value||'');
+      if(val)url.searchParams.set(f.name,val);
+    }
+    let chosen=[];
+    const firstRange=dated.find(x=>x.range);
+    if(firstRange) {
+      const dates=firstRange.value.match(/(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{2}[-./]\d{2}[-./]\d{2,4})/g);
+      if(dates?.length===2){
+        url.searchParams.set(firstRange.name,fmt(first,dates[0])+' - '+fmt(last,dates[1]));
+        chosen=[firstRange.name];
+      }
+    }
+    if(!chosen.length){
+      let from=dated.find(x=>/(?:^|[_\[\].-])(?:date_?)?(?:from|start|begin|ot)(?:$|[_\]\-])/i.test(x.name+' '+x.el.id)||
+        /дата с|^с\s/i.test(x.el.getAttribute('placeholder')||''));
+      let to=dated.find(x=>/(?:^|[_\[\].-])(?:date_?)?(?:to|end|finish|until|po)(?:$|[_\]\-])/i.test(x.name+' '+x.el.id)||
+        /дата по|^по\s/i.test(x.el.getAttribute('placeholder')||''));
+      if((!from||!to||from===to)&&dated.length===2){
+        [from,to]=dated;
+      }
+      if(from&&to&&from!==to){
+        url.searchParams.set(from.name,fmt(first,from.value));
+        url.searchParams.set(to.name,fmt(last,to.value));
+        chosen=[from.name,to.name];
+      }
+    }
+    if(chosen.length){
+      const fingerprint=url.href;
+      if(!seen.has(fingerprint)){seen.add(fingerprint);candidates.push({url:fingerprint,fieldNames:chosen});}
+    }
+  }
+  return candidates.slice(0,5);
+}
+async function dhFetchCountPage(page, sortQuery = '', paging = null, monthHint = '') {
   const urlObj=new URL(paging?.url||'https://mnc-lead-centre.ru/admin/domain/customer-request/index');
   if(page>1)urlObj.searchParams.set(paging?.key||'page',String(page));
   else if(paging?.key)urlObj.searchParams.set(paging.key,'1');
@@ -1024,7 +1101,8 @@ async function dhFetchCountPage(page, sortQuery = '', paging = null) {
   if (totalMatch) total = Number(totalMatch[1].replace(/\D/g, '')) || 0;
   return { rows, heads: h, dates: { created: iCreated >= 0, createdLocal: iCreatedLocal >= 0,
     partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total, dateSort,
-    paging: dhCountPageLink(doc,url) };
+    paging: dhCountPageLink(doc,url),
+    monthSearch: monthHint ? dhAdsMonthSearchOptions(doc,url,monthHint) : [] };
 }
 async function dhTodayCounts(force = false) {
   const day = dhDayKey();
