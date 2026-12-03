@@ -102,6 +102,8 @@ function audit(){
   const details=[
     'Скан CRM: '+(data.complete?'завершён':'НЕ ЗАВЕРШЁН'),
     'проверено '+(data.scanned||0)+' строк / '+(data.pages||0)+' стр.',
+    'пагинация '+(data.pagingDetected?('CRM '+(data.pagingKey||'')):'стандартная'),
+    'завершено: '+(data.finishReason||'нет'),
     'своих за месяц '+data.own,
     'по нужному месяцу '+(data.matched||0),
     'пусто «Создано (лок)» за месяц '+(data.missingLocalForPeriod||0),
@@ -122,13 +124,14 @@ function audit(){
 $('copyDiag').onclick=async()=>{
   const d=state.lastScan;
   const payload={
-    version:'ADS-GEO-SCAN-v3',period:state.period,reportOwn:state.expected[state.offset],
+    version:'ADS-GEO-SCAN-v4',period:state.period,reportOwn:state.expected[state.offset],
     scanComplete:d?.complete??null,finishReason:d?.finishReason??null,
     pages:d?.pages??null,scanned:d?.scanned??null,
     declaredTotal:d?.total??null,own:d?.own??null,matched:d?.matched??null,
     partners:d?.partners??null,unknown:d?.unknown??null,undated:d?.undated??null,
     dateFallback:d?.dateFallback??null,sourceMismatch:d?.sourceMismatch??null,
-    noAddress:d?.noAddress??null,missingLocal:d?.missingLocal??null,
+    noAddress:d?.noAddress??null,pagingKey:d?.pagingKey??null,
+    pagingDetected:d?.pagingDetected??null,missingLocal:d?.missingLocal??null,
     missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
     geolocated:state.orders.filter(r=>good(geocoded(r))).length
   };
