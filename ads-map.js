@@ -8,7 +8,9 @@ const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads2
 const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
-  generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0};
+  generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
+  dateFallback:0,fromLocal:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
+  lastScan:null,expected:{0:null,'-1':null}};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
 const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
@@ -83,6 +85,57 @@ async function geocodeOne(row){
   return bestStreet?{...bestStreet,at:Date.now()}:{miss:true,at:Date.now()};
 }
 const status=(s,error=false)=>{$('status').textContent=s;$('status').classList.toggle('error',error);};
+const reportParam=new URL(location.href).searchParams;
+for(const [offset,key] of [[0,'rkCurrent'],[-1,'rkPrevious']]){
+  const raw=reportParam.get(key),value=raw===null?NaN:Number(raw);
+  if(Number.isInteger(value)&&value>=0&&value<=1000000)state.expected[offset]=value;
+}
+function audit(){
+  const root=$('audit'),data=state.lastScan;
+  if(!data){
+    root.firstChild?.remove();
+    const span=document.createElement('span');span.textContent='Проверяю полноту выгрузки CRM…';
+    root.insertBefore(span,$('copyDiag'));root.classList.remove('warn');return;
+  }
+  const expected=state.expected[state.offset],gap=expected!==null&&expected!==data.own;
+  const incomplete=!data.complete||gap;
+  const details=[
+    'Скан CRM: '+(data.complete?'завершён':'НЕ ЗАВЕРШЁН'),
+    'проверено '+(data.scanned||0)+' строк / '+(data.pages||0)+' стр.',
+    'своих за месяц '+data.own,
+    'по нужному месяцу '+(data.matched||0),
+    'даты из «Время заявки», резерв '+(data.dateFallback||0),
+    'без даты '+(data.undated||0),
+    'источник не определён '+(data.unknown||0),
+    expected!==null?'отчёт по РК «Свои» '+expected:'',
+    gap?'РАСХОЖДЕНИЕ — карта неполная':''
+  ].filter(Boolean);
+  for(const node of [...root.childNodes])if(node!==$('copyDiag'))node.remove();
+  const span=document.createElement('span');span.textContent=details.join(' · ');
+  root.insertBefore(span,$('copyDiag'));
+  root.classList.toggle('warn',incomplete);
+  // A mismatch is never silently presented as confirmed geography, even
+  // if page count claims to be complete.
+  $('total').textContent=(incomplete?'≥ ':'')+(data.own||0).toLocaleString('ru-RU');
+}
+$('copyDiag').onclick=async()=>{
+  const d=state.lastScan;
+  const payload={
+    version:'ADS-GEO-SCAN-v3',period:state.period,reportOwn:state.expected[state.offset],
+    scanComplete:d?.complete??null,finishReason:d?.finishReason??null,
+    pages:d?.pages??null,scanned:d?.scanned??null,
+    declaredTotal:d?.total??null,own:d?.own??null,matched:d?.matched??null,
+    partners:d?.partners??null,unknown:d?.unknown??null,undated:d?.undated??null,
+    dateFallback:d?.dateFallback??null,sourceMismatch:d?.sourceMismatch??null,
+    noAddress:d?.noAddress??null,dateField:d?.source??null,sorted:d?.sorted??null,
+    geolocated:state.orders.filter(r=>good(geocoded(r))).length
+  };
+  const clean=JSON.stringify(payload,null,2);
+  try{await navigator.clipboard.writeText(clean);
+    status('Диагностика скопирована — в ней нет адресов, имён и номеров заявок.');}
+  catch(e){prompt('Скопируй диагностику:',clean);}
+};
+
 const send=(type,props={})=>{
   if(state.ready&&frame.contentWindow)frame.contentWindow.postMessage({dhAutoMap:true,type,...props},HOST);
 };
@@ -195,7 +248,7 @@ async function load(offset=state.offset){
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  state.orders=[];state.selected='';state.complete=false;render();drawn({fit:false});
+  state.orders=[];state.selected='';state.complete=false;state.lastScan=null;render();audit();drawn({fit:false});
   status('Собираю СВОИ заявки за '+labelMonth(offset)+' из CRM. Проверяю страницы…');
   try{
     const data=await browser.runtime.sendMessage({dhAdsMap:'orders',offset});
@@ -207,7 +260,11 @@ async function load(offset=state.offset){
     state.complete=data.complete===true;state.partial=!!data.partial;
     state.matched=data.matched||0;state.partners=data.partners||0;
     state.undated=data.undated||0;state.pages=data.pages||0;state.totalInCRM=data.total||0;
-    render();
+    state.dateFallback=data.dateFallback||0;state.fromLocal=data.fromLocal||0;
+    state.noAddress=data.noAddress||0;state.sourceMismatch=data.sourceMismatch||0;
+    state.finishReason=data.finishReason||'';state.sorted=!!data.sorted;
+    state.lastScan=data;
+    render();audit();
     const found=state.orders.filter(r=>good(geocoded(r))).length;
     drawn({fit:found>0});
     status((data.complete?'Своих заявок: ':'НЕПОЛНАЯ ВЫГРУЗКА · найдено своих: ')+state.orders.length+
@@ -217,6 +274,7 @@ async function load(offset=state.offset){
       ' · партнёрских '+data.partners+
       ' · неопределённых '+data.unknown+
       ' · без даты '+data.undated+
+      ' · по запасной дате '+data.dateFallback+
       (data.partial?' · НЕЛЬЗЯ СРАВНИВАТЬ С ИТОГОМ CRM':''),
       data.partial);
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
