@@ -80,7 +80,10 @@
     "map.html",
     "map.css",
     "map.js",
-    "map-overlay.js"
+    "map-overlay.js",
+    "ads-map.html",
+    "ads-map.js",
+    "ads-map.css"
   ],
   "options_ui": {
     "page": "options.html",
