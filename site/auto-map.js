@@ -27,7 +27,8 @@
   }
   function updateLines(){
     if(!ready)return;
-    const start=orders.find(p=>p.id===selected);
+    // No routes for an assigned master or an unselected map.
+    const start=orders.find(p=>p.id===selected&&p.kind==='new');
     const features=start?currentNearest.slice(0,3).map((id,i)=>{
       const dest=orders.find(p=>p.id===id);
       return dest?{type:'Feature',properties:{priority:i},
@@ -130,6 +131,7 @@
       const obj=results[0];
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
         send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
+      else if(selected)send('clear');
     });
     for(const layer of ['dh-new','dh-master','dh-master-labels']){
       map.on('mouseenter',layer,()=>{if(!pickMode)map.getCanvas().style.cursor='pointer';});
