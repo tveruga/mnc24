@@ -944,8 +944,12 @@ function dhPartnerFlag(cell) {
   return null;
 }
 // Только метаданные столбцов и агрегаты попадают в диагностику, без адресов и телефонов клиентов.
-async function dhFetchCountPage(page) {
-  const url = 'https://mnc-lead-centre.ru/admin/domain/customer-request/index' + (page > 1 ? '?page=' + page : '');
+async function dhFetchCountPage(page, sortQuery = '') {
+  const urlObj = new URL('https://mnc-lead-centre.ru/admin/domain/customer-request/index');
+  if (page > 1) urlObj.searchParams.set('page', String(page));
+  // Optional native Yii2 sort expression discovered from the CRM header.
+  if (/^-[a-zA-Z0-9_]+$/.test(sortQuery)) urlObj.searchParams.set('sort', sortQuery);
+  const url = urlObj.href;
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
   let response;
   try { response = await fetch(url, { credentials: 'include', cache: 'no-store', signal: controller.signal }); }
@@ -971,6 +975,22 @@ async function dhFetchCountPage(page) {
   const iAssigned = index(/^(дата|время).*(назнач|выдач|передач|отдач)|^(назнач|выдан).*(дата|время)/i);
   const iCreatedLocal = index(/^создано\s*\(лок\)|^создано\s*\(локально\)/i);
   const iPartner = index(/^(п|p)$/i);
+  // Read actual sort field from CRM markup; do not guess column names.
+  const dateTh = [...match.table.querySelectorAll('thead th')].find((th) =>
+    /^(создано\s*\(лок|создано|время заявки|дата.*заявк)/i.test(norm(th.textContent)));
+  let dateSort = '';
+  if (dateTh) {
+    for (const a of dateTh.querySelectorAll('a[href]')) {
+      try {
+        const u = new URL(a.getAttribute('href'), url);
+        const key = (u.searchParams.get('sort') || '').replace(/^-/, '');
+        if (u.origin === new URL(url).origin &&
+            u.pathname === new URL(url).pathname && /^[a-zA-Z0-9_]+$/.test(key)) {
+          dateSort = '-' + key; break;
+        }
+      } catch (_) {}
+    }
+  }
   const rows = [...match.table.querySelectorAll('tbody tr')].map((tr) => {
     const c = (i) => (i >= 0 && tr.cells[i] ? norm(tr.cells[i].textContent) : '');
     const rawId = c(iId >= 0 ? iId : 0);
@@ -984,7 +1004,7 @@ async function dhFetchCountPage(page) {
   const totalMatch = summary.match(/из\s*([\d\s\u00a0]+)/i);
   if (totalMatch) total = Number(totalMatch[1].replace(/\D/g, '')) || 0;
   return { rows, heads: h, dates: { created: iCreated >= 0, createdLocal: iCreatedLocal >= 0,
-    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total };
+    partner: iPartner >= 0, closed: iClosed >= 0, assigned: iAssigned >= 0 }, total, dateSort };
 }
 async function dhTodayCounts(force = false) {
   const day = dhDayKey();
