@@ -44,7 +44,7 @@ jobs:
           assert 'dhAutoMapConsent' in js and 'dhAutoMapCache' in js
           assert 'dhMapGeocode' in js and 'photonRequest' in js and 'scoreResult' in js
           assert 'https://photon.komoot.io/' in (root/'tg.js').read_text()
-          assert 'dhAutoMapCacheV2' in js and 'setCityView' in js
+          assert 'dhAutoMapCacheV3' in js and 'setCityView' in js
           assert 'id="diag"' in html and "scoreResult" in js
           assert 'api-maps.yandex.ru' not in js and 'geoapify.com' not in js
           assert 'site/auto-map.html' in [p.as_posix() for p in root.glob('site/*')]
