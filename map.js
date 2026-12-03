@@ -101,7 +101,7 @@
   const fmtKm=x=>x<1?Math.round(x*1000)+' м':x<10?x.toFixed(1)+' км':Math.round(x)+' км';
   function nearest(job){
     const c=coords(job);
-    return c?rowsOfMasters().map(r=>({r,c:coords(r)})).filter(x=>good(x.c)).map(x=>({r:x.r,km:distance(c,x.c)})).sort((a,b)=>a.km-b.km):[];
+    return c?rowsOfMasters().map(r=>({r,c:coords(r)})).filter(x=>good(x.c)).map(x=>({...x,km:distance(c,x.c)})).sort((a,b)=>a.km-b.km):[];
   }
   function send(type,data={}){
     if(state.ready&&frame.contentWindow)frame.contentWindow.postMessage({dhAutoMap:true,type,...data},HOST);
@@ -110,7 +110,7 @@
     if(!state.ready)return;
     const pts=state.orders.filter(r=>good(coords(r))).slice(0,250).map(r=>{
       const c=coords(r);return {
-        id:String(r.id),coords:[c.lat,c.lon],kind:r.kind,
+        id:String(r.id),coords:[c.lat,c.lon],kind:r.kind,approximate:c.approximate===true,
         // Only the assigned master's name goes to the map frame for a label.
         // Never send the client's name, phone or job address to map viewer.
         name:r.kind==='master'?n(r.master).replace(/[\u0000-\u001f\u007f]+/g,' ').slice(0,64):''
