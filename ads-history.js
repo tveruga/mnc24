@@ -31,6 +31,7 @@ const DHAdsHistory = (() => {
       .sort((a,b)=>b.filter(Boolean).length-a.filter(Boolean).length)[0]||[];
     const idx=re=>heads.findIndex(h=>re.test(h));
     const id=idx(/^ID$/i),p=idx(/^П$/),date=idx(/^Время заявки$/i),address=idx(/^Адрес$/i),city=idx(/^Город$/i);
+    const description=idx(/^(Описание|Неисправность|Проблема|Суть заявки|Что сделать|Характер работ|Комментарий)$/i),master=idx(/^Мастер$/i),status=idx(/^Статус$/i);
     if([id,p,date,address].some(i=>i<0))throw Error('CRM: изменились обязательные колонки');
     const field=doc.querySelector('input[name="'+FIELD+'"][type="text"]');
     if(norm(field?.getAttribute('value'))!==range(period))throw Error('CRM: фильтр месяца не подтверждён');
@@ -45,7 +46,7 @@ const DHAdsHistory = (() => {
       const recordId=norm(cells[id]?.textContent).match(/^\d+/)?.[0];
       if(!recordId)throw Error('CRM: строка без ID');
       rows.push({id:recordId,partner:partner(cells[p]),date:norm(cells[date]?.textContent),
-        address:norm(cells[address]?.textContent),city:city<0?'':norm(cells[city]?.textContent)});
+        address:norm(cells[address]?.textContent),city:city<0?'':norm(cells[city]?.textContent),description:norm(cells[description]?.textContent),master:norm(cells[master]?.textContent),status:norm(cells[status]?.textContent)});
     }
     let next=null;
     const link=box.querySelector('.pagination li.next:not(.disabled) a[href], .pagination a[rel="next"]');
@@ -88,7 +89,7 @@ const DHAdsHistory = (() => {
       if(row.partner===true){partners++;continue;}
       if(row.partner!==false){unknown++;continue;}
       if(!row.address)noAddress++;
-      orders.push({id:row.id,date:row.date,address:row.address,city:row.city,status:''});
+      orders.push({id:row.id,date:row.date,address:row.address,city:row.city,status:row.status,description:row.description,master:row.master});
     }
     const complete=!error&&!unknown&&!undated;
     return {ok:pages>0,err:pages?undefined:error,error,period,orders,own:pages?orders.length:null,

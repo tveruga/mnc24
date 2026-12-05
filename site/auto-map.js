@@ -7,7 +7,7 @@
   const DEFAULT_VIEW={center:[92.872,56.012],zoom:10.65};
   const EMPTY={type:'FeatureCollection',features:[]};
   const status=document.getElementById('status');
-  let parentOrigin='',map=null,ready=false,orders=[],selected='',currentNearest=[],pickMode=false;
+  let parentOrigin='',map=null,ready=false,orders=[],selected='',currentNearest=[],pickMode=false,adsMode=false;
   const setStatus=t=>{status.textContent=t||'';status.classList.toggle('hidden',!t);};
   const send=(type,props={})=>{if(parentOrigin)parent.postMessage({dhAutoMap:true,type,...props},parentOrigin);};
   const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
@@ -57,7 +57,7 @@
       next.set(p.id,p);
       if(next.size>=(data.mode==='ads'?1500:250))break;
     }
-    orders=[...next.values()];
+    orders=[...next.values()];adsMode=data.mode==='ads';
     // GeoJSON circles are placed by MapLibre's own renderer and stay fixed
     // to geocoordinates during pan/zoom. Do not remove/recreate DOM markers.
     map.getSource('dh-points').setData(collection(orders.map(nativePoint)));
@@ -146,9 +146,11 @@
       ]});
       const obj=results[0];
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
-        send('click',{id:String(obj.properties.id),kind:obj.properties.kind});
-      else if(selected)send('clear');
+        send('click',{id:String(obj.properties.id),kind:obj.properties.kind, ...(adsMode?{point:{x:e.point.x,y:e.point.y}}:{})});
+      else if(selected||adsMode)send('clear');
     });
+    map.on('dragstart',()=>{if(adsMode)send('mapMove');});
+    map.on('zoomstart',()=>{if(adsMode)send('mapMove');});
     for(const layer of ['dh-new','dh-master','dh-master-labels']){
       map.on('mouseenter',layer,()=>{if(!pickMode)map.getCanvas().style.cursor='pointer';});
       map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor=pickMode?'crosshair':'';});

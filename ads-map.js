@@ -4,7 +4,7 @@
 (() => {
 'use strict';
 const $=id=>document.getElementById(id);
-const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads2';
+const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads3';
 const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
@@ -251,17 +251,54 @@ function render(){
   if(approximate)errors.push('примерных точек: '+approximate);
   $('quality').textContent=errors.length?' · '+errors.join(' · '):'';
 }
-function showOrder(id){
-  const row=state.orders.find(r=>r.id===String(id));if(!row)return;
-  const root=$('details');root.replaceChildren();
-  const strong=document.createElement('b');strong.textContent='Своя заявка №'+row.id;root.append(strong);
-  const para=document.createElement('div');para.textContent=row.address;root.append(para);
-  const date=document.createElement('div');date.textContent=row.date+' · '+row.status;root.append(date);
-  const pos=geocoded(row);
-  if(pos?.approximate){const w=document.createElement('p');w.textContent='≈ Точка определена только по улице';root.append(w);}
-  const url=document.createElement('a');url.href='https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(row.id);
-  url.textContent='Открыть заявку в CRM';url.rel='noopener noreferrer';url.target='_blank';root.append(url);
+const popupCache=new Map();let popupGroup=[],popupIndex=0,popupSerial=0;
+const popup=document.createElement('section');popup.className='order-popup';popup.hidden=true;popup.setAttribute('aria-label','Карточка заявки');$('map').append(popup);
+function closeOrder(){popup.hidden=true;popupSerial++;popupGroup=[];}
+function showOrder(id,point){
+  const row=state.orders.find(r=>String(r.id)===String(id));if(!row)return;
+  popupGroup=state.orders.filter(r=>addressKey(r)===addressKey(row));
+  popupIndex=popupGroup.findIndex(r=>String(r.id)===String(id));if(popupIndex<0)popupIndex=0;
+  popup.hidden=false;popup.style.left='8px';popup.style.top='8px';
+  renderOrder();
+  const map=$('map'),w=popup.offsetWidth,h=popup.offsetHeight;
+  if(point&&Number.isFinite(point.x)&&Number.isFinite(point.y)){
+    popup.style.left=Math.max(8,Math.min(map.clientWidth-w-8,point.x-w/2))+'px';
+    popup.style.top=Math.max(8,Math.min(map.clientHeight-h-8,point.y-h-18>=8?point.y-h-18:point.y+18))+'px';
+  }
 }
+function renderOrder(){
+  const row=popupGroup[popupIndex];if(!row)return;
+  const serial=++popupSerial;
+  popup.replaceChildren();
+  const el=(tag,cls,value,parent=popup)=>{const e=document.createElement(tag);e.className=cls;e.textContent=value;parent.append(e);return e;};
+  const head=el('div','order-head','');el('b','','№'+row.id,head);
+  const badge=el('span','order-badge',row.status||'Статус неизвестен',head);
+  const close=el('button','order-close','×',head);close.type='button';close.setAttribute('aria-label','Закрыть');close.onclick=closeOrder;
+  el('b','order-address',row.address);el('div','order-muted',row.date||'Дата неизвестна');
+  const description=el('div','order-description',row.description||'Загружаю описание…');
+  const master=el('div','order-muted','Мастер: '+(row.master||'—'));
+  const money=el('div','order-money','');
+  const fmt=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('ru-RU')+' ₽':'—';
+  const line=(label,value,cls='')=>{const r=el('div','order-line '+cls,'',money);el('span','',label,r);el('b','',value,r);};
+  const renderMoney=d=>{money.replaceChildren();line('Оплата клиента',fmt(d.paid),'order-total');line('Запчасти',fmt(d.parts));line('Чистый чек',fmt(d.paid!=null&&d.parts!=null?d.paid-d.parts:null));};
+  renderMoney({});
+  const note=el('div','order-muted',geocoded(row)?.approximate?'≈ Точка определена только по улице':'');
+  const nav=el('div','order-nav','');
+  if(popupGroup.length>1){
+    const prev=el('button','','‹',nav);prev.type='button';prev.disabled=popupIndex===0;prev.setAttribute('aria-label','Предыдущая заявка');prev.onclick=()=>{popupIndex--;renderOrder();};
+    el('span','', (popupIndex+1)+' / '+popupGroup.length,nav);
+    const next=el('button','','›',nav);next.type='button';next.disabled=popupIndex===popupGroup.length-1;next.setAttribute('aria-label','Следующая заявка');next.onclick=()=>{popupIndex++;renderOrder();};
+  }
+  const link=el('a','','Открыть CRM',nav);link.href='https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(row.id);link.target='_blank';link.rel='noopener noreferrer';
+  const apply=d=>{if(serial!==popupSerial||popup.hidden)return;
+    description.textContent=d.description||row.description||'Описание отсутствует в доступных полях CRM';
+    master.textContent='Мастер: '+(d.master||row.master||'—');badge.textContent=d.status||row.status||'Статус неизвестен';
+    renderMoney(d);if(d.error)note.textContent=(note.textContent?note.textContent+' · ':'')+'Детали CRM недоступны';
+  };
+  if(popupCache.has(row.id)){apply(popupCache.get(row.id));return;}
+  browser.runtime.sendMessage({dhAdsMapDetail:String(row.id)}).then(d=>{if(d&&!d.error)popupCache.set(row.id,d);apply(d||{error:true});}).catch(()=>apply({error:true}));
+}
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popup.hidden)closeOrder();});
 // Process the ENTIRE unique-address list automatically. No batch-of-15 stop.
 // Periodically flush cache/paint the map; no full re-render for every point.
 async function geocodeMore(){
@@ -392,7 +429,7 @@ async function load(offset=state.offset){
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
+  closeOrder();state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
   if(state.geoRetryTimer){clearTimeout(state.geoRetryTimer);state.geoRetryTimer=null;}
   state.geoRetry=0;$('locate').hidden=true;
   state.history=null;state.historyReq='';state.historyLoading=false;
@@ -463,7 +500,8 @@ window.addEventListener('message',e=>{
     if(state.consent)geocodeMore().catch(e=>status(e.message,true));
   }
   if(m.type==='error'){$('mapEmpty').textContent=m.message||'Ошибка загрузки карты';$('mapEmpty').classList.remove('hidden');}
-  if(m.type==='click'&&/^\d+$/.test(String(m.id)))showOrder(String(m.id));
+  if(m.type==='click'&&/^\d+$/.test(String(m.id)))showOrder(String(m.id),m.point);
+  if(m.type==='clear'||m.type==='mapMove')closeOrder();
 });
 $('now').onclick=()=>{if(state.offset!==0)load(0);};
 $('prev').onclick=()=>{if(state.offset!==-1)load(-1);};

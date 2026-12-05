@@ -183,3 +183,33 @@ browser.runtime.onInstalled.addListener(async (d) => {
   tabs.forEach((t) => browser.tabs.remove(t.id).catch(() => {}));
 });
 browser.runtime.onMessage.addListener((m) => { if (m && m.dhUpdate) return dhUpdateCheck(); });
+
+/* Advertising popup: read only on explicit click, private extension page only. */
+browser.runtime.onMessage.addListener((message,sender)=>{
+  if(!message||!message.dhAdsMapDetail)return;
+  if(String(sender?.url||'').split('?')[0]!==browser.runtime.getURL('ads-map.html'))return Promise.resolve({error:true});
+  const id=String(message.dhAdsMapDetail);if(!/^\d{5,12}$/.test(id))return Promise.resolve({error:true});
+  return (async()=>{
+    const url='https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+id;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    try{
+      const response=await fetch(url,{credentials:'include',cache:'no-store',signal:controller.signal});
+      if(!response.ok||!response.url.startsWith('https://mnc-lead-centre.ru/admin/domain/customer-request/update'))throw Error('CRM');
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      const norm=s=>String(s??'').replace(/\s+/g,' ').trim();
+      const read=re=>{
+        const label=[...doc.querySelectorAll('label,.control-label')].find(l=>re.test(norm(l.textContent)));
+        if(!label)return '';
+        const input=(label.htmlFor&&doc.getElementById(label.htmlFor))||label.closest('.form-group,.field,td,div')?.querySelector('select,input:not([type=hidden]):not([type=file]),textarea');
+        if(!input)return '';
+        return norm(input.tagName==='SELECT'?input.selectedOptions?.[0]?.textContent:input.value);
+      };
+      const number=s=>{const v=norm(s).replace(/\s/g,'').replace(',','.');return /^\d+(?:\.\d{1,2})?$/.test(v)?Number(v):null;};
+      const status=read(/^Статус$/i), description=read(/^(Описание(?: заявки)?|Неисправность|Проблема|Суть заявки|Что сделать|Характер работ|Комментарий)$/i);
+      const paid=number(read(/^оплачено клиентом/i));
+      const partFlag=read(/^комплектующие$/i);
+      const parts=/^нет$/i.test(partFlag)?0:number(read(/^стоим\.?\s*комплект/i));
+      return {status,description:description.slice(0,600),master:read(/^мастер/i).slice(0,100),paid,parts};
+    }finally{clearTimeout(timer);}
+  })().catch(()=>({error:true}));
+});
