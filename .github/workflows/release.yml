@@ -68,7 +68,7 @@ jobs:
           V=$(node -p "require('./manifest.json').version")
           mkdir -p _site && cp site/* _site/
           sed -i "s/__VERSION__/$V/" _site/index.html
-          gh release download "v$V" -R "$GITHUB_REPOSITORY" -p '*.xpi' -O _site/dir-helper.xpi
+          rm -f _site/dir-helper.xpi
       - uses: actions/upload-pages-artifact@v3
         with: { path: _site }
       - id: deploy
