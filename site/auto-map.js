@@ -144,13 +144,24 @@
       const results=map.queryRenderedFeatures(e.point,{layers:[
         'dh-master-labels','dh-master','dh-new'
       ]});
-      const obj=results[0];
+      let obj=results[0];
+      // Advertising pins can overlap, or be temporarily absent from the rendered
+      // feature index during source refresh. Match the actual native point radius.
+      if(adsMode&&!obj){
+        let best=null,distance=16;
+        for(const p of orders){
+          const pixel=map.project([p.coords[1],p.coords[0]]);
+          const d=Math.hypot(pixel.x-e.point.x,pixel.y-e.point.y);
+          if(d<=distance){distance=d;best=p;}
+        }
+        if(best)obj={properties:{id:best.id,kind:best.kind}};
+      }
       if(obj&&/^\d+$/.test(String(obj.properties?.id||'')))
         send('click',{id:String(obj.properties.id),kind:obj.properties.kind, ...(adsMode?{point:{x:e.point.x,y:e.point.y}}:{})});
       else if(selected||adsMode)send('clear');
     });
     map.on('dragstart',()=>{if(adsMode)send('mapMove');});
-    map.on('zoomstart',()=>{if(adsMode)send('mapMove');});
+    // Zoom must not dismiss a card immediately after selecting a point.
     for(const layer of ['dh-new','dh-master','dh-master-labels']){
       map.on('mouseenter',layer,()=>{if(!pickMode)map.getCanvas().style.cursor='pointer';});
       map.on('mouseleave',layer,()=>{map.getCanvas().style.cursor=pickMode?'crosshair':'';});
