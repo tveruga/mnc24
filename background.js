@@ -209,7 +209,11 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       const paid=number(read(/^оплачено клиентом/i));
       const partFlag=read(/^комплектующие$/i);
       const parts=/^нет$/i.test(partFlag)?0:number(read(/^стоим\.?\s*комплект/i));
-      return {status,description:description.slice(0,600),master:read(/^мастер/i).slice(0,100),paid,parts,campaign:DHAdsHistory.campaignFromDetail(doc)};
+      const campaign=DHAdsHistory.campaignFromDetail(doc);
+      // Persist only the confirmed campaign name, keyed by the CRM order ID.
+      // Save before responding so closing/reopening the map cannot lose it.
+      if(campaign)await browser.storage.local.set({['dhAdsCampaignV1:'+id]:campaign}).catch(()=>{});
+      return {status,description:description.slice(0,600),master:read(/^мастер/i).slice(0,100),paid,parts,campaign};
     }finally{clearTimeout(timer);}
   })().catch(()=>({error:true}));
 });

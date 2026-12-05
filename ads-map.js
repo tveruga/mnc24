@@ -8,7 +8,7 @@ const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads5
 const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
-  campaignFilter:null,campaignProgress:'',generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
+  campaignFilter:null,campaignProgress:'',campaignCacheHits:0,generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
   dateFallback:0,fromLocal:0,missingLocal:0,missingLocalForPeriod:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
   filterApplied:false,defaultTotal:0,filteredTotal:0,filterCandidates:0,filterAttempted:0,
   lastScan:null,expected:{0:null,'-1':null},history:null,historyReq:'',historyLoading:false,geoRetry:0,geoRetryTimer:null};
@@ -184,6 +184,7 @@ $('copyDiag').onclick=async()=>{
     pagingDetected:d?.pagingDetected??null,missingLocal:d?.missingLocal??null,
     missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
     geolocated:state.orders.filter(r=>good(geocoded(r))).length,
+    campaignCacheHits:state.campaignCacheHits,
     campaignKnown:state.orders.filter(r=>n(r.campaign)).length,
     campaignUnknown:state.orders.filter(r=>!n(r.campaign)).length,
     history:state.history?{
@@ -242,7 +243,7 @@ function render(){
   $('month').textContent=labelMonth(state.offset);
   $('allCampaigns').classList.toggle('selected',!selected);
   $('allCampaigns').setAttribute('aria-pressed',String(!selected));
-  $('campaignProgress').textContent=[state.campaignProgress,
+  $('campaignProgress').textContent=[state.campaignCacheHits?'РК из памяти: '+state.campaignCacheHits:'',state.campaignProgress,
     selected?'На карте: '+selected.located+' / '+selected.count+' · '+selected.label:''].filter(Boolean).join(' · ');
   const groups=[...campaignGroup.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'ru'));
   const max=groups[0]?.count||1;
@@ -274,34 +275,65 @@ function render(){
   $('quality').textContent=errors.length?' · '+errors.join(' · '):'';
 }
 const popupCache=new Map(),detailTasks=new Map();
+const campaignMemory=new Map(),campaignStorageKey=id=>'dhAdsCampaignV1:'+String(id);
+function rememberCampaign(id,value){
+  const campaign=n(value);
+  if(!campaign)return;
+  const key=String(id);
+  campaignMemory.set(key,campaign);
+  // Background also saves the result of the CRM request before responding.
+  // Per-ID keys avoid losing writes from other map windows.
+  browser.storage.local.set({[campaignStorageKey(key)]:campaign}).catch(()=>{});
+}
+async function hydrateCampaigns(orders){
+  const keys=orders.filter(r=>!n(r.campaign)&&!campaignMemory.has(String(r.id))).map(r=>campaignStorageKey(r.id));
+  const saved=keys.length?await browser.storage.local.get(keys).catch(()=>({})):{};
+  const updates={};let hits=0;
+  for(const row of orders){
+    const id=String(row.id),key=campaignStorageKey(id),explicit=n(row.campaign);
+    if(explicit){
+      if(campaignMemory.get(id)!==explicit){campaignMemory.set(id,explicit);updates[key]=explicit;}
+      continue;
+    }
+    const campaign=campaignMemory.get(id)||n(saved[key]);
+    if(campaign){row.campaign=campaign;campaignMemory.set(id,campaign);hits++;}
+  }
+  if(Object.keys(updates).length)await browser.storage.local.set(updates).catch(()=>{});
+  return hits;
+}
 function getDetail(id){
   id=String(id);
   if(popupCache.has(id))return Promise.resolve(popupCache.get(id));
   if(!detailTasks.has(id)){
     const task=browser.runtime.sendMessage({dhAdsMapDetail:id}).then(d=>{
-      if(d&&!d.error)popupCache.set(id,d);return d||{error:true};
+      if(d&&!d.error){popupCache.set(id,d);if(n(d.campaign))rememberCampaign(id,d.campaign);}return d||{error:true};
     }).catch(()=>({error:true})).finally(()=>detailTasks.delete(id));
     detailTasks.set(id,task);
   }
   return detailTasks.get(id);
 }
-// If the archive lacks a campaign column, read the actual CRM order cards,
-// sequentially and progressively, without delaying map loading or geocoding.
+// Only unresolved IDs are fetched. Two paced workers speed up the first
+// ever lookup; each result is stored independently even during month switches.
 async function resolveCampaigns(generation){
   const pending=state.orders.filter(r=>!n(r.campaign));
   if(!pending.length)return;
-  let checked=0,errors=0;
-  for(const row of pending){
-    if(generation!==state.generation)return;
-    const detail=await getDetail(row.id);
-    if(generation!==state.generation)return;
-    if(n(detail.campaign))row.campaign=detail.campaign;
-    errors=detail.error?errors+1:0;checked++;
-    state.campaignProgress='Проверяю РК: '+checked+' / '+pending.length;
-    if(checked===1||checked%5===0){render();drawn();}
-    if(errors>=3)break;
-    await waitMs(350);
-  }
+  let checked=0,errors=0,cursor=0,stopped=false;
+  state.campaignProgress='Проверяю новые РК: 0 / '+pending.length;
+  render();
+  const worker=async()=>{
+    while(generation===state.generation&&!stopped&&cursor<pending.length){
+      const row=pending[cursor++];
+      const detail=await getDetail(row.id);
+      if(generation!==state.generation)return;
+      if(n(detail.campaign))row.campaign=detail.campaign;
+      errors=detail.error?errors+1:0;checked++;
+      state.campaignProgress='Проверяю новые РК: '+checked+' / '+pending.length;
+      if(checked===1||checked%5===0){render();drawn();}
+      if(errors>=3){stopped=true;return;}
+      await waitMs(350);
+    }
+  };
+  await Promise.all([worker(),(async()=>{await waitMs(175);await worker();})()]);
   if(generation!==state.generation)return;
   state.campaignProgress=checked<pending.length?'Часть РК недоступна · обнови данные для повтора':'';
   render();drawn();
@@ -354,7 +386,7 @@ function renderOrder(){
     renderMoney(d);if(d.error)note.textContent=(note.textContent?note.textContent+' · ':'')+'Детали CRM недоступны';
   };
   getDetail(row.id).then(d=>{
-    if(!n(row.campaign)&&n(d.campaign)&&state.orders.includes(row)){row.campaign=d.campaign;render();drawn();}
+    if(n(d.campaign)&&n(row.campaign)!==n(d.campaign)&&state.orders.includes(row)){row.campaign=d.campaign;render();drawn();}
     apply(d);
   });
 }
@@ -468,7 +500,10 @@ async function probeHistory(){
         });
       }
       const before=state.orders.length;
-      state.orders=[...map.values()];
+      const orders=[...map.values()];
+      const hits=await hydrateCampaigns(orders);
+      if(generation!==state.generation)return;
+      state.campaignCacheHits+=hits;state.orders=orders;
       render();drawn({fit:false});
       if(state.consent && state.ready && !state.geoBusy && state.orders.length>before)
         geocodeMore().catch(err=>status(err.message,true));
@@ -489,7 +524,7 @@ async function load(offset=state.offset){
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  closeOrder();popupCache.clear();state.campaignFilter=null;state.campaignProgress='';state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
+  closeOrder();popupCache.clear();state.campaignFilter=null;state.campaignProgress='';state.campaignCacheHits=0;state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
   if(state.geoRetryTimer){clearTimeout(state.geoRetryTimer);state.geoRetryTimer=null;}
   state.geoRetry=0;$('locate').hidden=true;
   state.history=null;state.historyReq='';state.historyLoading=false;
@@ -499,7 +534,11 @@ async function load(offset=state.offset){
     const data=await browser.runtime.sendMessage({dhAdsMap:'orders',offset});
     if(generation!==state.generation)return;
     if(!data?.ok)throw Error(data?.err||'Не удалось получить заявки CRM');
-    state.orders=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id)));
+    const orders=(data.orders||[]).filter(r=>r&&/^\d+$/.test(String(r.id)));
+    // Hydrate before publishing any rows to the map, so known marks never flash grey.
+    const cacheHits=await hydrateCampaigns(orders);
+    if(generation!==state.generation)return;
+    state.campaignCacheHits=cacheHits;state.orders=orders;
     state.city=n(data.city);state.period=data.period;state.partial=!!data.partial;
     state.unknown=data.unknown||0;state.scanned=data.scanned||0;
     state.complete=data.complete===true;state.partial=!!data.partial;
