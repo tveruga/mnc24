@@ -18,18 +18,20 @@
 <div class="stats">
  <div><b id="total">—</b><span>Свои заявки</span></div>
  <div><b id="located">—</b><span>На карте</span></div>
- <div><b id="streets">—</b><span>Улиц</span></div>
+ <div><b id="campaigns">—</b><span>РК</span></div>
  <div><b id="month">—</b><span>Период</span></div>
 </div>
 <div class="area">
  <div class="map" id="map">
   <iframe id="viewer" title="География своих заявок на карте" src="about:blank" loading="eager" referrerpolicy="no-referrer"></iframe>
   <div id="mapEmpty" class="map-empty">Загружаю карту…</div>
-  <div class="legend"><span class="dot"></span> Заявка</div>
+  <div class="legend">Цвет метки — РК · <span class="dot"></span> не определена</div>
  </div>
  <aside class="sidebar">
-   <h3>Где больше обращений</h3>
-   <p class="hint">Количество своих заявок по улицам за выбранный месяц. Не показатель конверсии без объёма рекламы по адресам.</p>
+   <h3>Заявки по РК</h3>
+   <p class="hint">Все свои заявки за выбранный месяц, включая заявки без координат. Нажми на РК для фильтрации карты.</p>
+   <button id="allCampaigns" type="button" class="selected" aria-pressed="true">Все РК</button>
+   <p id="campaignProgress" class="hint" role="status"></p>
    <div id="ranking" class="ranking">Загружаю…</div>
    <div id="details" class="details">Нажми на метку, чтобы увидеть заявку и её адрес.</div>
  </aside>

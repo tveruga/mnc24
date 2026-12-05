@@ -13,7 +13,7 @@
   const valid=p=>p&&/^\d+$/.test(String(p.id))&&Array.isArray(p.coords)&&p.coords.length===2&&
     Number.isFinite(p.coords[0])&&Number.isFinite(p.coords[1])&&Math.abs(p.coords[0])<=85&&Math.abs(p.coords[1])<=180;
   const collection=features=>({type:'FeatureCollection',features});
-  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind,label:p.label||'',approx:p.approximate?1:0},
+  const nativePoint=p=>({type:'Feature',properties:{id:p.id,kind:p.kind,label:p.label||'',approx:p.approximate?1:0,color:p.color||'#d97706'},
     geometry:{type:'Point',coordinates:[p.coords[1],p.coords[0]]}});
   function fit(){
     if(!map||!orders.length)return;
@@ -51,6 +51,7 @@
       const kind=raw.kind==='master'?'master':'new';
       const p={
                 id:String(raw.id),kind,coords:[raw.coords[0],raw.coords[1]],approximate:raw.approximate===true,
+        color:data.mode==='ads'&&/^#[0-9a-f]{6}$/i.test(raw.color||'')?raw.color:'#d97706',
         // Text is a MapLibre text-field value, never parsed as HTML.
         label:kind==='master'?String(raw.name||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,64):''
       };
@@ -107,7 +108,7 @@
         'circle-stroke-width':3.5,'circle-stroke-opacity':.94}});
     map.addLayer({id:'dh-new',type:'circle',source:'dh-points',
       filter:['==',['get','kind'],'new'],
-      paint:{'circle-radius':10,'circle-color':'#d97706',
+      paint:{'circle-radius':10,'circle-color':['get','color'],
         'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
     map.addLayer({id:'dh-master',type:'circle',source:'dh-points',
       filter:['==',['get','kind'],'master'],

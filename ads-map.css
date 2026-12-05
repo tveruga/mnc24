@@ -8,3 +8,10 @@
 .toolbar #diagToggle{margin-left:auto}
 
 .order-popup[hidden]{display:none!important}.order-popup{position:absolute;z-index:5;width:min(295px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;background:#fff;color:#183d29;border:1px solid #d6e4da;border-radius:10px;padding:12px;box-shadow:0 5px 20px #183d2933;font-size:12px}.order-head,.order-line,.order-nav{display:flex;align-items:center;gap:7px;justify-content:space-between}.order-head{margin-bottom:5px}.order-badge{font-size:10px;background:#e8f4ec;color:#166534;padding:3px 6px;border-radius:6px;margin-left:auto}.order-close{padding:0 5px;font-size:18px;line-height:22px}.order-address{display:block;font-size:13px}.order-muted{font-size:11px;color:#718379;overflow-wrap:anywhere}.order-description{border-top:1px solid #e2ebe5;margin-top:7px;padding-top:7px;overflow-wrap:anywhere}.order-money{border-top:1px solid #e2ebe5;margin-top:8px;padding-top:6px}.order-line{padding:2px 0}.order-line span{color:#647669}.order-total b{font-size:17px;color:#166534}.order-nav{margin-top:8px;justify-content:flex-start}.order-nav button{padding:2px 9px}.order-nav a{margin-left:auto;color:#166534;font-size:11px}
+
+/* Campaign ranking doubles as a color legend and map filter. */
+.rk-dot{width:11px;height:11px;border-radius:50%;flex:none}
+.rank{text-align:left}.rank.active{border-color:#166534;background:#e8f4ec;box-shadow:inset 0 0 0 1px #166534}
+#allCampaigns{width:100%;margin-bottom:5px}
+#campaignProgress:empty{display:none}
+.legend .dot{background:#64748b}

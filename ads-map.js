@@ -1,20 +1,32 @@
 /* DIR HELPER — advertising geography (own leads only).
    CRM partner filter is enforced in background. External map receives only
-   numeric IDs and coordinates. Addresses are sent to Photon only with consent. */
+   numeric IDs, coordinates and marker colors (no campaign names). Addresses are sent to Photon only with consent. */
 (() => {
 'use strict';
 const $=id=>document.getElementById(id);
-const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads3';
+const HOST='https://tveruga.github.io',MAP_URL=HOST+'/mnc24/auto-map.html?v=ads5';
 const frame=$('viewer');
 const state={offset:0,orders:[],city:'',period:'',partial:false,unknown:0,consent:false,
   cache:{},manual:{},ready:false,loading:false,geoBusy:false,attempted:0,found:0,
-  generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
+  campaignFilter:null,campaignProgress:'',generation:0,selected:'',heat:true,cacheDirty:false,scanned:0,complete:false,matched:0,unknown:0,undated:0,partners:0,pages:0,totalInCRM:0,
   dateFallback:0,fromLocal:0,missingLocal:0,missingLocalForPeriod:0,noAddress:0,sourceMismatch:0,finishReason:'',sorted:false,
   filterApplied:false,defaultTotal:0,filteredTotal:0,filterCandidates:0,filterAttempted:0,
   lastScan:null,expected:{0:null,'-1':null},history:null,historyReq:'',historyLoading:false,geoRetry:0,geoRetryTimer:null};
 const n=s=>String(s??'').trim();
 const norm=s=>n(s).toLowerCase().replace(/ё/g,'е').replace(/[\s,]+/g,' ');
 const esc=s=>n(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','"':'&quot;'}[c]));
+const campaignLabel=r=>n(r.campaign).replace(/\s+/g,' ')||'РК не определена';
+const campaignKey=r=>n(r.campaign)?'rk:'+campaignLabel(r).toLowerCase().replace(/ё/g,'е'):'unknown';
+function campaignColor(key){
+  if(key==='unknown')return '#64748b';
+  let hash=2166136261;
+  for(const c of key){hash=Math.imul(hash^c.charCodeAt(0),16777619);}
+  const value=hash>>>0,h=value%360,s=.65+((value>>>9)%20)/100,l=.40+((value>>>16)%15)/100;
+  const f=k=>{const a=s*Math.min(l,1-l),v=(k+h/30)%12;
+    return Math.round(255*(l-a*Math.max(-1,Math.min(v-3,9-v,1)))).toString(16).padStart(2,'0');};
+  return '#'+f(0)+f(8)+f(4);
+}
+const matchesCampaign=r=>state.campaignFilter===null||campaignKey(r)===state.campaignFilter;
 const good=p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=85&&Math.abs(p.lon)<=180;
 const geocoded=r=>{const key=addressKey(r),man=state.manual[key],p=state.cache[key];return good(man)?man:good(p)&&p.verified===true&&Date.now()-p.at<90*864e5?p:null;};
 const addressQuery=r=>{const addr=n(r.address),city=n(r.city||state.city);return [city&&!norm(addr).includes(norm(city))?city:'',addr,'Россия'].filter(Boolean).join(', ');};
@@ -172,6 +184,8 @@ $('copyDiag').onclick=async()=>{
     pagingDetected:d?.pagingDetected??null,missingLocal:d?.missingLocal??null,
     missingLocalForPeriod:d?.missingLocalForPeriod??null,dateField:d?.source??null,sorted:d?.sorted??null,
     geolocated:state.orders.filter(r=>good(geocoded(r))).length,
+    campaignKnown:state.orders.filter(r=>n(r.campaign)).length,
+    campaignUnknown:state.orders.filter(r=>!n(r.campaign)).length,
     history:state.history?{
       ok:state.history.ok??false,rows:state.history.rows??null,
       declaredTotal:state.history.declaredTotal??null,
@@ -196,8 +210,8 @@ const send=(type,props={})=>{
 function drawn({fit=false,center=''}={}){
   if(!state.ready)return;
   // No master names or customer addresses leave the add-on in this view.
-  const points=state.orders.filter(r=>good(geocoded(r))).slice(0,1500).map(r=>{
-    const p=geocoded(r);return{id:r.id,coords:[p.lat,p.lon],kind:'new',approximate:p.approximate===true};
+  const points=state.orders.filter(r=>matchesCampaign(r)&&good(geocoded(r))).slice(0,1500).map(r=>{
+    const p=geocoded(r);return{id:r.id,coords:[p.lat,p.lon],kind:'new',approximate:p.approximate===true,color:campaignColor(campaignKey(r))};
   });
   send('draw',{mode:'ads',heat:state.heat,points,selected:'',nearest:[],fit,center});
 }
@@ -205,58 +219,100 @@ function labelMonth(offset){
   const now=new Date(),date=new Date(now.getFullYear(),now.getMonth()+offset,1);
   return date.toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
 }
-function streetName(row){
-  return clean(streetHouse(row.address).street).replace(/^((?:г\.?\s*)?(?:красноярск|тверь|ачинск)\s*,?\s*)/i,'').trim()||'Адрес не указан';
+function selectCampaign(key){
+  state.campaignFilter=key;closeOrder();render();drawn({fit:true});
 }
+$('allCampaigns').onclick=()=>selectCampaign(null);
 function render(){
-  const orders=state.orders,streetGroup=new Map();
+  const orders=state.orders,campaignGroup=new Map();
   for(const row of orders){
-    const street=streetName(row),key=norm(street);
-    const g=streetGroup.get(key)||{label:street,count:0,orders:[]};
-    g.count++;g.orders.push(row);streetGroup.set(key,g);
+    const label=campaignLabel(row),key=campaignKey(row);
+    const g=campaignGroup.get(key)||{key,label,count:0,located:0};
+    g.count++;if(good(geocoded(row)))g.located++;campaignGroup.set(key,g);
   }
+  if(state.campaignFilter!==null&&!campaignGroup.has(state.campaignFilter))state.campaignFilter=null;
+  if(!popup.hidden&&popupGroup.some(r=>!matchesCampaign(r)))closeOrder();
+  const selected=campaignGroup.get(state.campaignFilter);
   const done=orders.filter(r=>good(geocoded(r))).length;
   const known=state.lastScan!==null;
   const gap=state.expected[state.offset]!==null&&state.expected[state.offset]!==orders.length;
   $('total').textContent=known?((state.complete&&!gap?'':'≥ ')+orders.length.toLocaleString('ru-RU')):'—';
   $('located').textContent=known?done.toLocaleString('ru-RU')+' / '+orders.length.toLocaleString('ru-RU'):'—';
-  $('streets').textContent=known?streetGroup.size.toLocaleString('ru-RU'):'—';
+  $('campaigns').textContent=known?(campaignGroup.size-(campaignGroup.has('unknown')?1:0)).toLocaleString('ru-RU'):'—';
   $('month').textContent=labelMonth(state.offset);
-  const groups=[...streetGroup.values()].sort((a,b)=>b.count-a.count).slice(0,12);
+  $('allCampaigns').classList.toggle('selected',!selected);
+  $('allCampaigns').setAttribute('aria-pressed',String(!selected));
+  $('campaignProgress').textContent=[state.campaignProgress,
+    selected?'На карте: '+selected.located+' / '+selected.count+' · '+selected.label:''].filter(Boolean).join(' · ');
+  const groups=[...campaignGroup.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'ru'));
   const max=groups[0]?.count||1;
   $('ranking').replaceChildren();
   if(!groups.length)$('ranking').textContent=known&&state.complete?'За этот месяц своих заявок не найдено.':'Полные данные CRM ещё не получены.';
-  for(const [i,g]of groups.entries()){
+  for(const g of groups){
+    const color=campaignColor(g.key);
     const btn=document.createElement('button');btn.className='rank';btn.type='button';
-    const name=document.createElement('span');name.className='name';name.textContent=(i+1)+'. '+g.label;
+    btn.classList.toggle('active',state.campaignFilter===g.key);
+    btn.setAttribute('aria-pressed',String(state.campaignFilter===g.key));
+    const swatch=document.createElement('span');swatch.className='rk-dot';swatch.style.backgroundColor=color;
+    const name=document.createElement('span');name.className='name';name.textContent=g.label;
     const count=document.createElement('b');count.className='count';count.textContent=g.count;
-    btn.append(name,count);
-    btn.title='Заявок: '+g.count;
-    btn.onclick=()=>{
-      const point=g.orders.find(x=>good(geocoded(x)));
-      if(point){
-        showOrder(point.id);
-        drawn({center:point.id});
-      }else status('Адресов на этой улице пока нет на карте — продолжается поиск координат.',true);
-    };
+    btn.append(swatch,name,count);
+    btn.title='Заявок: '+g.count+' · на карте: '+g.located;
+    btn.onclick=()=>selectCampaign(state.campaignFilter===g.key?null:g.key);
     $('ranking').append(btn);
     const bar=document.createElement('div');bar.className='track';
-    const fill=document.createElement('span');fill.style.width=Math.max(2,g.count/max*100)+'%';
+    const fill=document.createElement('span');fill.style.width=Math.max(2,g.count/max*100)+'%';fill.style.backgroundColor=color;
     bar.append(fill);$('ranking').append(bar);
   }
   const errors=[];
   if(state.partial)errors.push('не все страницы CRM проверены');
   if(state.unknown)errors.push('источник не определён у '+state.unknown+' заявок');
+  const unresolved=orders.filter(r=>!n(r.campaign)).length;
+  if(unresolved)errors.push('РК не определена: '+unresolved);
   const approximate=orders.filter(r=>geocoded(r)?.approximate).length;
   if(approximate)errors.push('примерных точек: '+approximate);
   $('quality').textContent=errors.length?' · '+errors.join(' · '):'';
 }
-const popupCache=new Map();let popupGroup=[],popupIndex=0,popupSerial=0;
+const popupCache=new Map(),detailTasks=new Map();
+function getDetail(id){
+  id=String(id);
+  if(popupCache.has(id))return Promise.resolve(popupCache.get(id));
+  if(!detailTasks.has(id)){
+    const task=browser.runtime.sendMessage({dhAdsMapDetail:id}).then(d=>{
+      if(d&&!d.error)popupCache.set(id,d);return d||{error:true};
+    }).catch(()=>({error:true})).finally(()=>detailTasks.delete(id));
+    detailTasks.set(id,task);
+  }
+  return detailTasks.get(id);
+}
+// If the archive lacks a campaign column, read the actual CRM order cards,
+// sequentially and progressively, without delaying map loading or geocoding.
+async function resolveCampaigns(generation){
+  const pending=state.orders.filter(r=>!n(r.campaign));
+  if(!pending.length)return;
+  let checked=0,errors=0;
+  for(const row of pending){
+    if(generation!==state.generation)return;
+    const detail=await getDetail(row.id);
+    if(generation!==state.generation)return;
+    if(n(detail.campaign))row.campaign=detail.campaign;
+    errors=detail.error?errors+1:0;checked++;
+    state.campaignProgress='Проверяю РК: '+checked+' / '+pending.length;
+    if(checked===1||checked%5===0){render();drawn();}
+    if(errors>=3)break;
+    await waitMs(350);
+  }
+  if(generation!==state.generation)return;
+  state.campaignProgress=checked<pending.length?'Часть РК недоступна · обнови данные для повтора':'';
+  render();drawn();
+}
+let popupGroup=[],popupIndex=0,popupSerial=0;
 const popup=document.createElement('section');popup.className='order-popup';popup.hidden=true;popup.setAttribute('aria-label','Карточка заявки');$('map').append(popup);
 function closeOrder(){popup.hidden=true;popupSerial++;popupGroup=[];}
 function showOrder(id,point){
   const row=state.orders.find(r=>String(r.id)===String(id));if(!row)return;
-  popupGroup=state.orders.filter(r=>addressKey(r)===addressKey(row));
+  if(!matchesCampaign(row))return;
+  popupGroup=state.orders.filter(r=>matchesCampaign(r)&&addressKey(r)===addressKey(row));
   popupIndex=popupGroup.findIndex(r=>String(r.id)===String(id));if(popupIndex<0)popupIndex=0;
   popup.hidden=false;popup.style.left='8px';popup.style.top='8px';
   renderOrder();
@@ -275,6 +331,7 @@ function renderOrder(){
   const badge=el('span','order-badge',row.status||'Статус неизвестен',head);
   const close=el('button','order-close','×',head);close.type='button';close.setAttribute('aria-label','Закрыть');close.onclick=closeOrder;
   el('b','order-address',row.address);el('div','order-muted',row.date||'Дата неизвестна');
+  const campaign=el('div','order-muted','РК: '+campaignLabel(row));
   const description=el('div','order-description',row.description||'Загружаю описание…');
   const master=el('div','order-muted','Мастер: '+(row.master||'—'));
   const money=el('div','order-money','');
@@ -291,12 +348,15 @@ function renderOrder(){
   }
   const link=el('a','','Открыть CRM',nav);link.href='https://mnc-lead-centre.ru/admin/domain/customer-request/update?id='+encodeURIComponent(row.id);link.target='_blank';link.rel='noopener noreferrer';
   const apply=d=>{if(serial!==popupSerial||popup.hidden)return;
+    campaign.textContent='РК: '+campaignLabel(row);
     description.textContent=d.description||row.description||'Описание отсутствует в доступных полях CRM';
     master.textContent='Мастер: '+(d.master||row.master||'—');badge.textContent=d.status||row.status||'Статус неизвестен';
     renderMoney(d);if(d.error)note.textContent=(note.textContent?note.textContent+' · ':'')+'Детали CRM недоступны';
   };
-  if(popupCache.has(row.id)){apply(popupCache.get(row.id));return;}
-  browser.runtime.sendMessage({dhAdsMapDetail:String(row.id)}).then(d=>{if(d&&!d.error)popupCache.set(row.id,d);apply(d||{error:true});}).catch(()=>apply({error:true}));
+  getDetail(row.id).then(d=>{
+    if(!n(row.campaign)&&n(d.campaign)&&state.orders.includes(row)){row.campaign=d.campaign;render();drawn();}
+    apply(d);
+  });
 }
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popup.hidden)closeOrder();});
 // Process the ENTIRE unique-address list automatically. No batch-of-15 stop.
@@ -429,7 +489,7 @@ async function load(offset=state.offset){
   $('now').classList.toggle('selected',offset===0);
   $('prev').classList.toggle('selected',offset===-1);
   const b=$('refresh');b.disabled=true;state.loading=true;
-  closeOrder();state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
+  closeOrder();popupCache.clear();state.campaignFilter=null;state.campaignProgress='';state.orders=[];state.selected='';state.complete=false;state.lastScan=null;
   if(state.geoRetryTimer){clearTimeout(state.geoRetryTimer);state.geoRetryTimer=null;}
   state.geoRetry=0;$('locate').hidden=true;
   state.history=null;state.historyReq='';state.historyLoading=false;
@@ -472,6 +532,7 @@ async function load(offset=state.offset){
       (data.partial?' · НЕЛЬЗЯ СРАВНИВАТЬ С ИТОГОМ CRM':'')+
       (!data.filterApplied?' · ФИЛЬТР МЕСЯЦА НЕ ПОДТВЕРЖДЁН':''),
       data.partial);
+    resolveCampaigns(generation).catch(()=>{if(generation===state.generation){state.campaignProgress='Не удалось проверить часть РК';render();}});
     if(state.consent && state.ready)geocodeMore().catch(e=>status(e.message,true));
 
   }catch(e){if(generation===state.generation)status('Ошибка CRM: '+(e.message||e),true);}

@@ -4,6 +4,33 @@ const DHAdsHistory = (() => {
   const ORIGIN='https://mnc-lead-centre.ru', PATH='/admin/domain/customer-request/index';
   const FIELD='CustomerRequestSearch[dates]';
   const norm=s=>String(s??'').replace(/\s+/g,' ').trim();
+  // Only explicit campaign fields; the partner flag and free-text descriptions
+  // are not campaign identifiers.
+  const campaignHead=/^(?:РК|Реклама|Рекламная кампания|Название (?:рекламной )?кампании)(?:\s*:)?$/i;
+  function campaignValue(value){
+    const text=norm(value);
+    return /^(?:[-—–]+|0|нет|не указано|не выбрано|выберите(?:\s+.*)?|не задано)$/i.test(text)?'':text.slice(0,200);
+  }
+  function campaignFromDetail(doc){
+    for(const label of doc.querySelectorAll('label,.control-label')){
+      if(!campaignHead.test(norm(label.textContent)))continue;
+      const field=(label.htmlFor&&doc.getElementById(label.htmlFor))||label.closest('.form-group,.field,td')?.querySelector('select,input:not([type=hidden]):not([type=file]),textarea');
+      if(!field)continue;
+      const value=campaignValue(field.tagName==='SELECT'?(field.value?field.selectedOptions?.[0]?.textContent:''):field.value);
+      if(value)return value;
+    }
+    // Explicit CRM campaign name/id selects, not arbitrary source or partner IDs.
+    for(const field of doc.querySelectorAll('select[name],input[name]')){
+      if(!/^CustomerRequest\[(?:advertising_campaign_id|advertisingCampaignId|campaign_id|campaignId|advertising_campaign|campaign_name|advertising_campaign_name)\]$/i.test(field.name))continue;
+      if(field.tagName==='SELECT'&&field.value){
+        const value=campaignValue(field.selectedOptions?.[0]?.textContent);
+        if(value)return value;
+      }else if(/(?:campaign_name|advertising_campaign_name)\]$/i.test(field.name)){
+        const value=campaignValue(field.value);if(value)return value;
+      }
+    }
+    return '';
+  }
   function range(period) {
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))throw Error('Недопустимый месяц');
     const [y,m]=period.split('-').map(Number),last=new Date(y,m,0).getDate();
@@ -31,6 +58,7 @@ const DHAdsHistory = (() => {
       .sort((a,b)=>b.filter(Boolean).length-a.filter(Boolean).length)[0]||[];
     const idx=re=>heads.findIndex(h=>re.test(h));
     const id=idx(/^ID$/i),p=idx(/^П$/),date=idx(/^Время заявки$/i),address=idx(/^Адрес$/i),city=idx(/^Город$/i);
+    const campaign=idx(campaignHead);
     const description=idx(/^(Описание|Неисправность|Проблема|Суть заявки|Что сделать|Характер работ|Комментарий)$/i),master=idx(/^Мастер$/i),status=idx(/^Статус$/i);
     if([id,p,date,address].some(i=>i<0))throw Error('CRM: изменились обязательные колонки');
     const field=doc.querySelector('input[name="'+FIELD+'"][type="text"]');
@@ -46,7 +74,7 @@ const DHAdsHistory = (() => {
       const recordId=norm(cells[id]?.textContent).match(/^\d+/)?.[0];
       if(!recordId)throw Error('CRM: строка без ID');
       rows.push({id:recordId,partner:partner(cells[p]),date:norm(cells[date]?.textContent),
-        address:norm(cells[address]?.textContent),city:city<0?'':norm(cells[city]?.textContent),description:norm(cells[description]?.textContent),master:norm(cells[master]?.textContent),status:norm(cells[status]?.textContent)});
+        campaign:campaign<0?'':campaignValue(cells[campaign]?.textContent),address:norm(cells[address]?.textContent),city:city<0?'':norm(cells[city]?.textContent),description:norm(cells[description]?.textContent),master:norm(cells[master]?.textContent),status:norm(cells[status]?.textContent)});
     }
     let next=null;
     const link=box.querySelector('.pagination li.next:not(.disabled) a[href], .pagination a[rel="next"]');
@@ -89,7 +117,7 @@ const DHAdsHistory = (() => {
       if(row.partner===true){partners++;continue;}
       if(row.partner!==false){unknown++;continue;}
       if(!row.address)noAddress++;
-      orders.push({id:row.id,date:row.date,address:row.address,city:row.city,status:row.status,description:row.description,master:row.master});
+      orders.push({id:row.id,date:row.date,address:row.address,city:row.city,status:row.status,description:row.description,master:row.master,campaign:row.campaign||''});
     }
     const complete=!error&&!unknown&&!undated;
     return {ok:pages>0,err:pages?undefined:error,error,period,orders,own:pages?orders.length:null,
@@ -106,6 +134,6 @@ const DHAdsHistory = (() => {
       return parse(new DOMParser().parseFromString(await response.text(),'text/html'),response.url,period);
     }finally{clearTimeout(timer);}
   }
-  return {range,url,parse,collect,read};
+  return {range,url,parse,collect,read,campaignFromDetail};
 })();
 if(typeof module!=='undefined')module.exports=DHAdsHistory;

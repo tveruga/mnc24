@@ -184,7 +184,7 @@ browser.runtime.onInstalled.addListener(async (d) => {
 });
 browser.runtime.onMessage.addListener((m) => { if (m && m.dhUpdate) return dhUpdateCheck(); });
 
-/* Advertising popup: read only on explicit click, private extension page only. */
+/* Advertising details: private extension page only, read-only. */
 browser.runtime.onMessage.addListener((message,sender)=>{
   if(!message||!message.dhAdsMapDetail)return;
   if(String(sender?.url||'').split('?')[0]!==browser.runtime.getURL('ads-map.html'))return Promise.resolve({error:true});
@@ -209,7 +209,7 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       const paid=number(read(/^оплачено клиентом/i));
       const partFlag=read(/^комплектующие$/i);
       const parts=/^нет$/i.test(partFlag)?0:number(read(/^стоим\.?\s*комплект/i));
-      return {status,description:description.slice(0,600),master:read(/^мастер/i).slice(0,100),paid,parts};
+      return {status,description:description.slice(0,600),master:read(/^мастер/i).slice(0,100),paid,parts,campaign:DHAdsHistory.campaignFromDetail(doc)};
     }finally{clearTimeout(timer);}
   })().catch(()=>({error:true}));
 });
